@@ -20,6 +20,7 @@ from app.backend.governance import (
     get_all_checkpoints,
     set_checkpoint_override,
     get_recent_batches,
+    get_data_quality_results,
     get_schema_drifts,
     create_fallback_event,
     get_fallback_events,
@@ -295,6 +296,16 @@ def api_batches():
     table_name = request.args.get("table_name", default=None, type=str) # pyrefly: ignore
     batches = get_recent_batches(db_pool, limit=limit, table_name=table_name)
     return jsonify(batches)
+
+
+@app.route("/api/data-quality", methods=["GET"])
+@login_required
+def api_data_quality():
+    if not db_pool:
+        return jsonify({"error": "Database pool unavailable"}), 500
+    limit = request.args.get("limit", default=100, type=int)
+    results = get_data_quality_results(db_pool, limit=limit)
+    return jsonify(results)
 
 
 @app.route("/api/schema-history", methods=["GET"])

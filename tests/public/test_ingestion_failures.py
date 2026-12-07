@@ -92,6 +92,7 @@ class TestIngestionFailures(unittest.TestCase):
             patch.object(analytics, "_get_watermark_dict", side_effect=get_task),
             patch.object(analytics, "get_unconsumed_raw_batch_refs", side_effect=get_raw_refs),
             patch.object(analytics, "download_and_parse_batches", return_value=raw_df),
+            patch.object(analytics, "log_data_quality_results"),
             patch.object(analytics, "upsert_into_postgres", side_effect=load_sql_with_unique_key),
             patch.object(analytics, "upsert_checkpoint", side_effect=advance_checkpoint),
             patch.object(analytics, "upsert_fallback_checkpoint"),

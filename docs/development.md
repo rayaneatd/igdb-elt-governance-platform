@@ -53,10 +53,9 @@ The regular suite uses `unittest` and does not require the live IGDB API:
 uv run python -m unittest discover -s tests/public -v
 ```
 
-The opt-in PostgreSQL tests require `ENVIRONMENT=DEV`, a loopback `DEV_POSTGRES_HOST`, and the `logs` schema. They create unique temporary PostgreSQL objects and clean them up. The pipeline normally applies the schema; for tests before the first pipeline run, apply it explicitly:
+The opt-in PostgreSQL tests require `ENVIRONMENT=DEV` and a loopback `DEV_POSTGRES_HOST`. They apply the idempotent operational schema, create unique temporary PostgreSQL objects, and clean them up:
 
 ```powershell
-uv run python -c "from src.database.auth import init_database_engine; from src.database.core import execute_sql_from_file; p=init_database_engine(); execute_sql_from_file(p, 'src/database/models/log_schemas.sql'); p.close()"
 $env:RUN_POSTGRES_INTEGRATION_TESTS = "1"
 try {
     uv run python -m unittest discover -s tests/public -p test_postgres_recovery.py -v
@@ -87,5 +86,6 @@ The `logs` schema is the starting point when diagnosing a run:
 - `ingestion_checkpoints`: independent RAW and ANALYTICS progress per model.
 - `fallback_events`: replay requests, queue state, and errors.
 - `schema_history`: model schema snapshots and detected changes.
+- `data_quality_results`: per-batch DQ rule status, affected-row count, and message.
 
-The dashboard exposes run history, batch history, checkpoints, replay events, schema history, and analytics endpoints. It is a read/operations UI, not the pipeline scheduler.
+The dashboard exposes run history, batch history, checkpoints, replay events, schema history, data-quality results, and analytics endpoints. It is a read/operations UI, not the pipeline scheduler. The Data Quality tab shows the latest 100 rule outcomes.

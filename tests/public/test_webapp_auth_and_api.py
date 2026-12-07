@@ -1,5 +1,8 @@
 import os
 import unittest
+from unittest.mock import patch
+
+import app.server as server
 from app.server import app
 from app.backend.auth import authenticate_user
 
@@ -36,6 +39,9 @@ class TestWebAppAuthAndApi(unittest.TestCase):
         res = self.client.get("/api/analytics/kpis")
         self.assertEqual(res.status_code, 401)
 
+        res = self.client.get("/api/data-quality")
+        self.assertEqual(res.status_code, 401)
+
     def test_admin_flow_and_analytics_endpoints(self):
         # Login
         login_res = self.client.post("/api/login", json={
@@ -44,6 +50,26 @@ class TestWebAppAuthAndApi(unittest.TestCase):
         })
         self.assertEqual(login_res.status_code, 200)
         self.assertEqual(login_res.get_json()["role"], "ADMIN")
+
+        quality_result = {
+            "id": 1,
+            "run_id": "00000000-0000-0000-0000-000000000001",
+            "table_name": "CompanySchema",
+            "batch_id": 42,
+            "check_name": "id_not_null",
+            "status": "PASSED",
+            "records_count": 1,
+            "affected_rows": 0,
+            "message": "All records have a non-null id.",
+            "created_at": "2026-12-07T21:00:00+00:00",
+        }
+        with (
+            patch.object(server, "db_pool", object()),
+            patch.object(server, "get_data_quality_results", return_value=[quality_result]),
+        ):
+            quality_res = self.client.get("/api/data-quality?limit=10")
+        self.assertEqual(quality_res.status_code, 200)
+        self.assertEqual(quality_res.get_json(), [quality_result])
 
         # Session verification
         me_res = self.client.get("/api/me")

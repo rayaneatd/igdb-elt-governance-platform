@@ -1,5 +1,4 @@
 import unittest
-from unittest.mock import patch
 import polars as pl
 from src.database.analytics import (
     enforce_schema_and_types,
@@ -82,17 +81,39 @@ class TestAnalyticsPipeline(unittest.TestCase):
         m2m_dict = extract_m2m_relationships(GenreSchema, df)
         self.assertEqual(m2m_dict, {})
 
-    def test_run_dq_checks_fails_on_null_primary_key(self):
-        """
-        Ensures Data Quality checks fail if primary key 'id' contains null values.
-        """
+    def test_run_dq_checks_reports_blocking_invalid_values(self):
         invalid_df = pl.DataFrame({
-            "id": [10, None],
-            "name": ["Valid Game", "Corrupted Record"]
+            "id": [10, None, 12],
+            "updated_at": pl.Series(
+                "updated_at",
+                [100, 200, "invalid"],
+                dtype=pl.String,
+                strict=False,
+            ),
         })
 
-        with patch("src.database.analytics.log_to_discord"):
-            self.assertFalse(run_dq_checks(GameSchema, invalid_df))
+        results = run_dq_checks(invalid_df)
+
+        self.assertEqual(
+            [(result.check_name, result.status, result.affected_rows) for result in results],
+            [
+                ("id_not_null", "FAILED", 1),
+                ("updated_at_unix_seconds", "FAILED", 1),
+                ("duplicate_ids", "PASSED", 0),
+            ],
+        )
+
+    def test_run_dq_checks_warns_about_duplicates_that_will_be_deduplicated(self):
+        df = pl.DataFrame({
+            "id": [10, 10, 12],
+            "updated_at": [100, 200, 150],
+        })
+
+        results = run_dq_checks(df)
+
+        duplicate_check = next(result for result in results if result.check_name == "duplicate_ids")
+        self.assertEqual(duplicate_check.status, "WARNING")
+        self.assertEqual(duplicate_check.affected_rows, 1)
 
 
 if __name__ == "__main__":

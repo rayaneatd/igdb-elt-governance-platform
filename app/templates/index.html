@@ -171,6 +171,7 @@
                 <div class="tabs-bar">
                     <button class="tab-btn active" onclick="switchTab('tab-analytics', this)">📊 Market Insights</button>
                     <button class="tab-btn" onclick="switchTab('tab-runs', this)">🚀 Ingestion Runs</button>
+                    <button class="tab-btn" onclick="switchTab('tab-quality', this)">Data Quality</button>
                     <button class="tab-btn" onclick="switchTab('tab-checkpoints', this)">⚙️ Checkpoints & Fallback</button>
                     <button class="tab-btn" onclick="switchTab('tab-batches', this)">📜 Batch Logs</button>
                     <button class="tab-btn" onclick="switchTab('tab-schema', this)">🔍 Schema Drift Audit</button>
@@ -368,7 +369,41 @@
                 </section>
 
                 <!-- ================================================================ -->
-                <!-- TAB 2: Checkpoints & Event-Driven Fallback Queue -->
+                <!-- TAB 2: Data Quality Results -->
+                <!-- ================================================================ -->
+                <section id="tab-quality" class="tab-content">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+                        <div>
+                            <h3 style="font-size:16px; color:var(--text-main);">Data Quality Results</h3>
+                            <p style="font-size:12px; color:var(--text-muted);">Recent checks for ANALYTICS batches. Failed rules block the load; duplicate IDs are reported before deduplication.</p>
+                        </div>
+                        <span id="quality-count-badge" class="badge" style="background:#e2e8f0; color:#475569;">0 results</span>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="aero-table">
+                            <thead>
+                                <tr>
+                                    <th>Checked At</th>
+                                    <th>Table</th>
+                                    <th>Batch ID</th>
+                                    <th>Rule</th>
+                                    <th>Status</th>
+                                    <th>Affected / Records</th>
+                                    <th>Details</th>
+                                    <th>Run ID</th>
+                                </tr>
+                            </thead>
+                            <tbody id="quality-tbody">
+                                <tr>
+                                    <td colspan="8" style="text-align:center;">Loading...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <!-- ================================================================ -->
+                <!-- TAB 3: Checkpoints & Event-Driven Fallback Queue -->
                 <!-- ================================================================ -->
                 <section id="tab-checkpoints" class="tab-content">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
@@ -427,7 +462,7 @@
                 </section>
 
                 <!-- ================================================================ -->
-                <!-- TAB 3: Batch Logs -->
+                <!-- TAB 4: Batch Logs -->
                 <!-- ================================================================ -->
                 <section id="tab-batches" class="tab-content">
                     <div class="filter-toolbar">
@@ -466,7 +501,7 @@
                 </section>
 
                 <!-- ================================================================ -->
-                <!-- TAB 4: Schema Drift Audit -->
+                <!-- TAB 5: Schema Drift Audit -->
                 <!-- ================================================================ -->
                 <section id="tab-schema" class="tab-content">
                     <div class="table-responsive">
@@ -525,7 +560,7 @@
     </div>
 
     <script>
-        let rawData = { runs: [], checkpoints: [], batches: [], schema: [], fallbackEvents: [] };
+        let rawData = { runs: [], checkpoints: [], batches: [], quality: [], schema: [], fallbackEvents: [] };
         let sortState = { key: null, asc: true };
         let currentUser = { logged_in: false, username: null, role: null };
         let currentTab = 'tab-analytics';
@@ -681,6 +716,7 @@
             if (section === 'runs') renderRunsTable();
             if (section === 'checkpoints') renderCheckpointsTable();
             if (section === 'batches') renderBatchesTable();
+            if (section === 'quality') renderDataQualityTable();
             if (section === 'schema') renderSchemaTable();
         }
 
@@ -710,6 +746,8 @@
             } else if (currentTab === 'tab-runs') {
                 loadStats();
                 await loadRuns();
+            } else if (currentTab === 'tab-quality') {
+                await loadDataQualityResults();
             } else if (currentTab === 'tab-checkpoints') {
                 await Promise.all([loadCheckpoints(), loadFallbackEvents()]);
             } else if (currentTab === 'tab-batches') {
@@ -1159,6 +1197,48 @@
                     <td>${formatDate(r.completed_at)}</td>
                     <td>${r.duration_seconds !== null ? r.duration_seconds + ' s' : '-'}</td>
                     <td style="color: #d32f2f;">${r.error_message || '-'}</td>
+                </tr>
+                `;
+            }).join('');
+        }
+
+        async function loadDataQualityResults() {
+            try {
+                const res = await fetch('/api/data-quality?limit=100');
+                if (!res.ok) throw new Error(`Request failed (${res.status})`);
+                rawData.quality = await res.json();
+                renderDataQualityTable();
+            } catch (e) {
+                console.error(e);
+                document.getElementById('quality-tbody').innerHTML =
+                    `<tr><td colspan="8" style="text-align:center;">Could not load data quality results.</td></tr>`;
+            }
+        }
+
+        function renderDataQualityTable() {
+            const tbody = document.getElementById('quality-tbody');
+            document.getElementById('quality-count-badge').textContent =
+                `${rawData.quality.length} results`;
+
+            if (rawData.quality.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;">No data quality results recorded yet.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = rawData.quality.map(result => {
+                const badgeClass = result.status === 'FAILED'
+                    ? 'badge-failed'
+                    : result.status === 'WARNING' ? 'badge-override' : 'badge-success';
+                return `
+                <tr>
+                    <td>${formatDate(result.created_at)}</td>
+                    <td><strong>${result.table_name}</strong></td>
+                    <td>${result.batch_id}</td>
+                    <td><code>${result.check_name}</code></td>
+                    <td><span class="badge ${badgeClass}">${result.status}</span></td>
+                    <td>${result.affected_rows} / ${result.records_count}</td>
+                    <td>${result.message}</td>
+                    <td><code>${result.run_id}</code></td>
                 </tr>
                 `;
             }).join('');

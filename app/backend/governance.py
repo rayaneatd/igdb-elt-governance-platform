@@ -109,6 +109,24 @@ def get_recent_batches(
             return [dict(row) for row in cur.fetchall()]
 
 
+def get_data_quality_results(
+    pool: ConnectionPool,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """Returns recent per-batch data-quality outcomes for the dashboard."""
+    query = """
+        SELECT id, run_id, table_name, batch_id, check_name, status,
+               records_count, affected_rows, message, created_at
+        FROM logs.data_quality_results
+        ORDER BY created_at DESC, id DESC
+        LIMIT %s;
+    """
+    with pool.connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(query, (limit,))
+            return [dict(row) for row in cur.fetchall()]
+
+
 def get_schema_drifts(pool: ConnectionPool) -> list[dict[str, Any]]:
     """
     Retrieves schema history entries and parses JSONB changed_columns

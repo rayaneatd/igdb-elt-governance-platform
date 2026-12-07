@@ -6,7 +6,7 @@ from psycopg.rows import dict_row, namedtuple_row
 from typing import Literal, Any
 
 from .core import _execute
-from .types import TableCheckpoint, RawBatchRef
+from .types import DataQualityResult, TableCheckpoint, RawBatchRef
 from src.utils.types import ChangedColumns, TypeChange
 from src.utils.alerting import (
     log_to_discord, AlertLevel
@@ -127,6 +127,44 @@ def log_batch(
         "error_message": error_message,
         "created_at": created_at
     })
+
+
+def log_data_quality_results(
+    pool: ConnectionPool,
+    run_id: str,
+    table_name: str,
+    batch_id: int,
+    records_count: int,
+    results: list[DataQualityResult],
+) -> None:
+    """Persists every rule outcome before an analytics batch is loaded."""
+    if not results:
+        return
+
+    query = """
+        INSERT INTO logs.data_quality_results (
+            run_id, table_name, batch_id, check_name, status,
+            records_count, affected_rows, message
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
+    """
+    values = [
+        (
+            run_id,
+            table_name,
+            batch_id,
+            result.check_name,
+            result.status,
+            records_count,
+            result.affected_rows,
+            result.message,
+        )
+        for result in results
+    ]
+    with pool.connection() as conn:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.executemany(query, values)
 
 
 # ================================================================

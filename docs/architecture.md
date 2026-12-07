@@ -30,7 +30,7 @@ The ANALYTICS worker selects successful RAW batch log entries, downloads their c
 
 `app/server.py` serves the dashboard and JSON API. Its backend modules separate authentication, analytical queries, and operational/governance queries. It reads the same PostgreSQL instance but does not launch or schedule the ELT pipeline.
 
-The analytics API serves KPIs, genre/platform distributions, a release timeline, top-rated games, and game search. Operational endpoints expose run, batch, checkpoint, replay, and schema-history state. Authenticated users can read dashboard data; replay creation and checkpoint override endpoints require the `ADMIN` role. Heavy dashboard aggregations use an in-process cache with a three-minute TTL.
+The analytics API serves KPIs, genre/platform distributions, a release timeline, top-rated games, and game search. Operational endpoints expose run, batch, checkpoint, replay, schema-history, and recent data-quality state. Authenticated users can read dashboard data; replay creation and checkpoint override endpoints require the `ADMIN` role. Heavy dashboard aggregations use an in-process cache with a three-minute TTL.
 
 ## Repository map
 
@@ -72,6 +72,7 @@ Model fields define the source shape and the PostgreSQL columns. `BaseIGDBSchema
 - `logs.ingestion_checkpoints` stores separate per-table progress for each layer.
 - `logs.fallback_events` stores targeted replay requests and statuses.
 - `logs.schema_history` records model schema snapshots and detected differences; it does not automatically alter data tables.
+- `logs.data_quality_results` stores per-rule outcomes for each ANALYTICS batch, including warnings and blocking failures.
 
 The exact operational DDL is in `src/database/models/log_schemas.sql`.
 

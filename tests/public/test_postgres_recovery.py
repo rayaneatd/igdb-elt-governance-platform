@@ -2,10 +2,12 @@ import os
 import unittest
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import polars as pl
 
+from app.backend.governance import get_data_quality_results
 from src.config import (
     DEV_POSTGRES_HOST,
     IS_DEV,
@@ -13,7 +15,7 @@ from src.config import (
 )
 from src.database import analytics
 from src.database.auth import init_database_engine
-from src.database.core import execute_sql_from_string
+from src.database.core import execute_sql_from_file, execute_sql_from_string
 from src.database.fallback import (
     fallback_queue_lock,
     get_pending_fallback_events,
@@ -49,6 +51,14 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
         if cls.pool is None:
             raise RuntimeError("Could not initialize the local DEV PostgreSQL pool.")
         cls.pool.wait(timeout=5)
+        schema_path = (
+            Path(__file__).resolve().parents[2]
+            / "src"
+            / "database"
+            / "models"
+            / "log_schemas.sql"
+        )
+        execute_sql_from_file(cls.pool, str(schema_path))
 
     @classmethod
     def tearDownClass(cls):
@@ -67,7 +77,7 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
                 )
             },
         )
-        self.run_id = f"integration-run-{suffix}"
+        self.quality_table_names = [self.model.__name__]
         self.batch_ref = RawBatchRef(
             batch_id=9_000_000_000,
             path="integration/company.json",
@@ -94,6 +104,24 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
 
     def tearDown(self):
         with self.pool.connection() as conn:
+            for quality_table_name in self.quality_table_names:
+                run_ids = conn.execute(
+                    """
+                    SELECT DISTINCT run_id
+                    FROM logs.data_quality_results
+                    WHERE table_name = %s
+                    """,
+                    (quality_table_name,),
+                ).fetchall()
+                conn.execute(
+                    "DELETE FROM logs.data_quality_results WHERE table_name = %s",
+                    (quality_table_name,),
+                )
+                for (run_id,) in run_ids:
+                    conn.execute(
+                        "DELETE FROM logs.ingestion_runs WHERE run_id = %s",
+                        (run_id,),
+                    )
             conn.execute(
                 """
                 DELETE FROM logs.ingestion_checkpoints
@@ -105,6 +133,18 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
             self.pool,
             f'DROP TABLE IF EXISTS public."{self.table_name}" CASCADE',
         )
+
+    def _create_ingestion_run(self):
+        run_id = str(uuid.uuid4())
+        with self.pool.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO logs.ingestion_runs (run_id, layer, status)
+                VALUES (%s, 'ANALYTICS', 'RUNNING')
+                """,
+                (run_id,),
+            )
+        return run_id
 
     def _read_checkpoint(self):
         with self.pool.connection() as conn:
@@ -267,6 +307,101 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
                 conn.execute("DELETE FROM logs.batch_logs WHERE run_id = %s", (run_id,))
                 conn.execute("DELETE FROM logs.ingestion_runs WHERE run_id = %s", (run_id,))
 
+    def test_data_quality_results_are_persisted_and_duplicates_are_reported(self):
+        run_id = self._create_ingestion_run()
+        raw_df = pl.DataFrame({
+            "id": [7, 7],
+            "name": ["Older value", "Latest value"],
+            "updated_at": [100, 150],
+        })
+
+        analytics.load_table_dataframe_to_postgres(
+            db_pool=self.pool,
+            Model=self.model,
+            task=AnalyticsTask(
+                start_watermark=100,
+                end_watermark=None,
+                is_fallback=False,
+                event_id=None,
+                last_batch_id=0,
+            ),
+            raw_df=raw_df,
+            run_id=run_id,
+            max_batch_id=self.batch_ref.batch_id,
+        )
+
+        with self.pool.connection() as conn:
+            results = conn.execute(
+                """
+                SELECT check_name, status, records_count, affected_rows
+                FROM logs.data_quality_results
+                WHERE run_id = %s
+                ORDER BY check_name
+                """,
+                (run_id,),
+            ).fetchall()
+        self.assertEqual(
+            results,
+            [
+                ("duplicate_ids", "WARNING", 2, 1),
+                ("id_not_null", "PASSED", 2, 0),
+                ("updated_at_unix_seconds", "PASSED", 2, 0),
+            ],
+        )
+        dashboard_results = [
+            result
+            for result in get_data_quality_results(self.pool, limit=100)
+            if str(result["run_id"]) == run_id
+        ]
+        self.assertEqual(len(dashboard_results), 3)
+        self.assertEqual(self._read_target_rows(), [(7, "Latest value")])
+
+    def test_failed_data_quality_results_are_persisted_and_block_loading(self):
+        run_id = self._create_ingestion_run()
+        invalid_df = pl.DataFrame({
+            "id": [7, None],
+            "name": ["Valid row", "Invalid row"],
+            "updated_at": [150, None],
+        })
+
+        with patch.object(analytics, "log_to_discord"):
+            with self.assertRaisesRegex(ValueError, "DQ checks failed"):
+                analytics.load_table_dataframe_to_postgres(
+                    db_pool=self.pool,
+                    Model=self.model,
+                    task=AnalyticsTask(
+                        start_watermark=100,
+                        end_watermark=None,
+                        is_fallback=False,
+                        event_id=None,
+                        last_batch_id=0,
+                    ),
+                    raw_df=invalid_df,
+                    run_id=run_id,
+                    max_batch_id=self.batch_ref.batch_id,
+                )
+
+        with self.pool.connection() as conn:
+            results = conn.execute(
+                """
+                SELECT check_name, status, affected_rows
+                FROM logs.data_quality_results
+                WHERE run_id = %s
+                ORDER BY check_name
+                """,
+                (run_id,),
+            ).fetchall()
+        self.assertEqual(
+            results,
+            [
+                ("duplicate_ids", "PASSED", 0),
+                ("id_not_null", "FAILED", 1),
+                ("updated_at_unix_seconds", "FAILED", 1),
+            ],
+        )
+        self.assertEqual(self._read_target_count(), 0)
+        self.assertIsNone(self._read_checkpoint())
+
     def test_analytics_replay_loads_pages_before_completing_event(self):
         event_id = str(uuid.uuid4())
         task = AnalyticsTask(
@@ -301,8 +436,6 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
 
         try:
             with (
-                patch.object(analytics, "start_ingestion_run"),
-                patch.object(analytics, "complete_ingestion_run"),
                 patch.object(analytics, "ensure_schema"),
                 patch.object(analytics, "_get_watermark_dict", return_value={self.model: task}),
                 patch.object(analytics, "get_unconsumed_raw_batch_refs", side_effect=find_refs),
@@ -349,8 +482,6 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
         )
 
         with (
-            patch.object(analytics, "start_ingestion_run"),
-            patch.object(analytics, "complete_ingestion_run"),
             patch.object(analytics, "ensure_schema"),
             patch.object(analytics, "_get_watermark_dict", return_value={self.model: task}),
             patch.object(
@@ -429,6 +560,7 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
                 "_index_at": (),
             },
         )
+        self.quality_table_names.append(self.model.__name__)
         self.batch_ref = RawBatchRef(
             batch_id=9_000_000_001,
             path="integration/game.json",
@@ -471,6 +603,7 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
                 "updated_at": [200],
                 "genres": [[4, 8]],
             })
+            run_id = self._create_ingestion_run()
             analytics.load_table_dataframe_to_postgres(
                 db_pool=self.pool,
                 Model=self.model,
@@ -482,6 +615,7 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
                     last_batch_id=self.batch_ref.batch_id,
                 ),
                 raw_df=updated_raw_df,
+                run_id=run_id,
                 max_batch_id=self.batch_ref.batch_id + 1,
             )
 

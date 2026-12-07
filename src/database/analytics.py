@@ -27,12 +27,13 @@ from src.datalake.functions import (
     Containers,
     read_from_raw 
 )
-from .types import AnalyticsTask, RawBatchRef
+from .types import AnalyticsTask, DataQualityResult, RawBatchRef
 from src.database.logs import (
     get_checkpoints, 
     upsert_checkpoint, 
     get_unconsumed_raw_batches,
     get_unconsumed_raw_batch_refs,
+    log_data_quality_results,
     start_ingestion_run,
     complete_ingestion_run
 )
@@ -337,16 +338,72 @@ def extract_m2m_relationships(Model: type, df: pl.DataFrame) -> dict[str, pl.Dat
     return m2m_dfs
 
 
-def run_dq_checks(Model: type, df: pl.DataFrame) -> bool:
-    """Executes data quality assertions on transformed DataFrame."""
+def run_dq_checks(df: pl.DataFrame) -> list[DataQualityResult]:
+    """Evaluates blocking key/timestamp rules and reports duplicates for deduplication."""
     if df.is_empty():
-        return True
+        return []
 
-    if "id" not in df.columns or df["id"].null_count() > 0:
-        log_to_discord(f"DQ Check Failed: Null primary keys found in batch for {Model.__name__}", AlertLevel.ERROR)
-        return False
+    results: list[DataQualityResult] = []
+    if "id" not in df.columns:
+        invalid_ids = df.height
+    else:
+        invalid_ids = df["id"].null_count()
+    results.append(
+        DataQualityResult(
+            check_name="id_not_null",
+            status="FAILED" if invalid_ids else "PASSED",
+            affected_rows=invalid_ids,
+            message=(
+                "Every record must have a non-null id."
+                if invalid_ids
+                else "All records have a non-null id."
+            ),
+        )
+    )
 
-    return True
+    if "updated_at" not in df.columns:
+        invalid_timestamps = df.height
+    else:
+        timestamps = df["updated_at"].cast(pl.Float64, strict=False)
+        invalid_timestamps = int(
+            (
+                timestamps.is_null()
+                | ~timestamps.is_finite().fill_null(False)
+                | (timestamps < 0).fill_null(False)
+                | (timestamps != timestamps.floor()).fill_null(False)
+            ).sum()
+        )
+    results.append(
+        DataQualityResult(
+            check_name="updated_at_unix_seconds",
+            status="FAILED" if invalid_timestamps else "PASSED",
+            affected_rows=invalid_timestamps,
+            message=(
+                "updated_at must be a non-negative integer Unix timestamp."
+                if invalid_timestamps
+                else "All records have a valid updated_at Unix timestamp."
+            ),
+        )
+    )
+
+    if "id" not in df.columns:
+        duplicate_ids = 0
+    else:
+        non_null_ids = df.filter(pl.col("id").is_not_null())["id"]
+        duplicate_ids = non_null_ids.len() - non_null_ids.n_unique()
+    results.append(
+        DataQualityResult(
+            check_name="duplicate_ids",
+            status="WARNING" if duplicate_ids else "PASSED",
+            affected_rows=duplicate_ids,
+            message=(
+                "Repeated ids will be reduced by the existing latest-updated_at deduplication."
+                if duplicate_ids
+                else "No repeated ids were found."
+            ),
+        )
+    )
+    return results
 
 
 def upsert_into_postgres(
@@ -422,6 +479,7 @@ def load_table_dataframe_to_postgres(
     Model: type,
     task: AnalyticsTask,
     raw_df: pl.DataFrame,
+    run_id: str,
     max_batch_id: int = 0
 ) -> int:
     """
@@ -433,6 +491,34 @@ def load_table_dataframe_to_postgres(
         return 0
 
     table_name = Model.get_table_name()
+    dq_results = run_dq_checks(df=raw_df)
+    log_data_quality_results(
+        pool=db_pool,
+        run_id=run_id,
+        table_name=Model.__name__,
+        batch_id=max_batch_id,
+        records_count=raw_df.height,
+        results=dq_results,
+    )
+    failed_checks = [result for result in dq_results if result.status == "FAILED"]
+    if failed_checks:
+        failure_summary = "; ".join(
+            f"{result.check_name}: {result.affected_rows} row(s). {result.message}"
+            for result in failed_checks
+        )
+        log_to_discord(
+            f"DQ Check Failed for {Model.__name__}: {failure_summary}",
+            AlertLevel.ERROR,
+        )
+        if task.is_fallback and task.event_id:
+            update_fallback_event_status(
+                db_pool,
+                task.event_id,
+                status="FAILED",
+                error_message=failure_summary,
+            )
+        raise ValueError(f"DQ checks failed for {Model.__name__}: {failure_summary}")
+
     aligned_df = enforce_schema_and_types(Model=Model, df=raw_df)
     clean_df = deduplicate_records(df=aligned_df)
     m2m_dfs = extract_m2m_relationships(Model=Model, df=clean_df)
@@ -463,11 +549,6 @@ def load_table_dataframe_to_postgres(
         main_df = clean_df.select(main_df_cols)
     else:
         main_df = clean_df
-
-    if not run_dq_checks(Model=Model, df=main_df):
-        if task.is_fallback and task.event_id:
-            update_fallback_event_status(db_pool, task.event_id, status="FAILED", error_message="DQ check failed")
-        raise ValueError(f"DQ checks failed for {Model.__name__}")
 
     # Idempotent Postgres Loading (Main Table + Junction Tables)
     conflict_cols = ["id", "_valid_from"] if Model._conserve_history else ["id"]
@@ -621,6 +702,7 @@ def _consume_batches_to_postgres_locked(
                             Model=Model,
                             task=task,
                             raw_df=raw_df,
+                            run_id=run_id,
                             max_batch_id=max_batch_id
                         )
                         print(

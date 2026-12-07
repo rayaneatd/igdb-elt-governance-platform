@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 
 @dataclass(slots=True, frozen=True)
@@ -45,3 +45,11 @@ class RawBatchRef:
     offset_value: int
     created_at: datetime
 
+
+@dataclass(slots=True, frozen=True)
+class DataQualityResult:
+    """Outcome of one data-quality rule for an analytics batch."""
+    check_name: str
+    status: Literal["PASSED", "WARNING", "FAILED"]
+    affected_rows: int
+    message: str

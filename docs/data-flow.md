@@ -29,13 +29,15 @@ If the process stops after the RAW write but before checkpoint advancement, a la
 
 The consumer queries `logs.batch_logs` for RAW entries with status `SUCCESS` and a `batch_id` greater than the ANALYTICS checkpoint, then reads the corresponding raw object paths. A missing object for a successful log is an error, not an empty batch.
 
-For each batch group, the loader:
+For each non-empty batch group, the loader evaluates and persists three checks against the incoming rows before schema casting or deduplication:
 
-1. aligns incoming columns to the registered model, filling absent fields with nulls and dropping undeclared fields;
-2. deduplicates repeated entity IDs within the input, keeping the row with the newest `updated_at`;
-3. checks that the primary key exists and is non-null;
-4. writes a PostgreSQL staging table and upserts into the target;
-5. advances the ANALYTICS checkpoint after the target write succeeds.
+1. `id_not_null` fails if `id` is absent or null.
+2. `updated_at_unix_seconds` fails if `updated_at` is absent, null, non-numeric, negative, non-finite, or fractional.
+3. `duplicate_ids` warns about repeated non-null IDs. This is non-blocking because the existing deduplication deliberately keeps the row with the newest `updated_at`.
+
+Results are written to `logs.data_quality_results`, tied to the ANALYTICS run, table, and maximum batch ID. A failed rule blocks the target write and checkpoint advancement; the result remains available for review. The dashboard's Data Quality tab reads the latest 100 results from `/api/data-quality`. Passing a batch does not validate relationship IDs or guarantee full business correctness.
+
+After checks pass, the loader aligns incoming columns to the registered model, filling absent fields with nulls and dropping undeclared fields; deduplicates repeated entity IDs; writes a PostgreSQL staging table and upserts into the target; then advances the ANALYTICS checkpoint after the target write succeeds.
 
 For regular tables, conflicts are resolved on `id`. Game history uses `id` and the IGDB `updated_at` timestamp as the version key; a newer version closes the prior current version. List fields on non-SCD2 models are extracted to generated relationship tables. Game relationship arrays remain on the SCD2 game row.
 
@@ -45,7 +47,7 @@ For regular tables, conflicts are resolved on `id`. Game history uses `id` and t
 - The cursor assumes relevant source changes have an `updated_at` at or above the saved watermark. A correction appearing later with an older timestamp can be missed; there is no periodic full reconciliation for incremental models.
 - Source deletions are not applied. The project does not consume deletion events or maintain tombstones.
 - Duplicate rows in a loaded input are reduced by ID and timestamp. Upserts make a repeated regular entity or same SCD2 version idempotent under the configured keys. This is not a claim that the whole distributed pipeline executes exactly once.
-- Current DQ checks cover a missing or null `id`. They do not yet report duplicate counts, invalid timestamps, or unresolved foreign-key relationships as structured quality metrics.
+- DQ outcomes are recorded per rule and batch. Duplicate IDs are warnings, not load failures; invalid IDs and `updated_at` values block loading. There is no unresolved-relationship check because the current entity set does not guarantee complete reference coverage.
 - Schema drift is recorded for review. It does not automatically migrate existing PostgreSQL tables or backfill new columns.
 
 ## Targeted replay events

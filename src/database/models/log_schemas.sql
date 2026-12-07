@@ -78,9 +78,25 @@ CREATE TABLE IF NOT EXISTS logs.schema_history (
     action_taken TEXT,
     UNIQUE (table_name, schema_hash)
 );
+CREATE TABLE IF NOT EXISTS logs.data_quality_results (
+    id BIGSERIAL PRIMARY KEY,
+    run_id UUID NOT NULL REFERENCES logs.ingestion_runs(run_id),
+    table_name VARCHAR(100) NOT NULL,
+    batch_id BIGINT NOT NULL,
+    check_name VARCHAR(100) NOT NULL,
+    status VARCHAR(20) NOT NULL CHECK (status IN ('PASSED', 'WARNING', 'FAILED')),
+    records_count INT NOT NULL,
+    affected_rows INT NOT NULL DEFAULT 0,
+    message TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 -- Indexes for performance tuning in operational dashboard / API
 CREATE INDEX IF NOT EXISTS idx_ingestion_runs_status ON logs.ingestion_runs(status, layer);
 CREATE INDEX IF NOT EXISTS idx_batch_logs_run_id ON logs.batch_logs(run_id, layer);
 CREATE INDEX IF NOT EXISTS idx_batch_logs_table_created ON logs.batch_logs(table_name, layer, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_schema_history_table ON logs.schema_history(table_name);
 CREATE INDEX IF NOT EXISTS idx_fallback_events_status ON logs.fallback_events(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_data_quality_results_created
+    ON logs.data_quality_results(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_data_quality_results_run
+    ON logs.data_quality_results(run_id, table_name);
