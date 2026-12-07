@@ -6,7 +6,7 @@ I built this project to collect video game data from IGDB, keep a raw copy of ea
 
 For the configured IGDB entities, the pipeline fetches API pages, stores successful responses as raw JSON, then transforms and loads available raw batches into PostgreSQL. RAW ingestion and ANALYTICS consumption have separate per-table checkpoints, so progress in one layer does not stand in for progress in the other.
 
-In incremental analytics runs, successful raw batches are discovered by their monotonic `batch_id`. The loader applies each entity's model schema, deduplicates records, checks primary keys, extracts list relationships into join tables and upserts data through PostgreSQL staging tables. Games use a history-preserving SCD2 table; other configured entities use regular tables. Targeted time-window replays are tracked separately from the normal incremental checkpoint.
+In incremental analytics runs, successful raw batches are discovered by their monotonic `batch_id`. The loader applies each entity's model schema, deduplicates records, checks primary keys, extracts list relationships into join tables and upserts data through PostgreSQL staging tables. Games use an SCD2 table keyed by `id` and IGDB's `updated_at`; newer versions close the previous current version. Other configured entities use regular tables. Targeted time-window replays are tracked separately from the normal incremental checkpoint.
 
 The pipeline records run and batch history in PostgreSQL. IGDB schema signatures and detected column changes are recorded for review; this is an audit mechanism, not automatic schema migration. The Flask dashboard exposes market data and pipeline activity.
 
@@ -17,7 +17,7 @@ The pipeline records run and batch history in PostgreSQL. IGDB schema signatures
 - RAW table-level errors are logged and re-raised to the run-level handler, which marks the run as failed.
 - Targeted replays are supported, but multiple pending replay events for the same table are not yet guaranteed to be processed in FIFO order.
 
-Unit tests inject storage, SQL-load and checkpoint failures using mocked external services. They verify retry flow and model idempotent upserts in memory, but do not yet prove recovery against live Azurite and PostgreSQL. This is not a claim of end-to-end exactly-once delivery.
+Unit tests inject storage and checkpoint failures. Opt-in PostgreSQL integration tests exercise real staging-table upserts and checkpoint writes, including a retry after a checkpoint failure and SCD2 version history. They do not test live Azurite or prove end-to-end exactly-once delivery.
 
 ## How it fits together
 
@@ -57,6 +57,14 @@ Run the public test suite with:
 
 ```powershell
 uv run python -m unittest discover tests/public
+```
+
+The PostgreSQL recovery integration test is opt-in and only runs against the configured local DEV database. Start PostgreSQL, apply the log schema, then run:
+
+```powershell
+$env:RUN_POSTGRES_INTEGRATION_TESTS = "1"
+uv run python -m unittest discover -s tests/public -p test_postgres_recovery.py -v
+Remove-Item Env:\RUN_POSTGRES_INTEGRATION_TESTS
 ```
 
 ## Current scope

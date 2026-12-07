@@ -351,7 +351,8 @@ def upsert_into_postgres(
     table_name: str,
     df: pl.DataFrame,
     conflict_columns: list[str],
-    is_m2m: bool = False
+    is_m2m: bool = False,
+    is_scd2: bool = False,
 ) -> None:
     """
     Idempotent database loading pattern:
@@ -396,6 +397,17 @@ def upsert_into_postgres(
             SELECT {cols_str} FROM {schema_name}.{staging_table}
             ON CONFLICT ({conflict_str}) {on_conflict_clause};
         """
+        if is_scd2:
+            transition_query = f"""
+                UPDATE {schema_name}.{table_name} AS current
+                SET "_valid_to" = staged."_valid_from",
+                    "_is_current" = FALSE
+                FROM {schema_name}.{staging_table} AS staged
+                WHERE current."id" = staged."id"
+                  AND current."_is_current" = TRUE
+                  AND current."_valid_from" < staged."_valid_from";
+            """
+            upsert_query = transition_query + upsert_query
         execute_sql_from_string(pool=db_pool, query=upsert_query)
 
     finally:
@@ -420,6 +432,22 @@ def load_table_dataframe_to_postgres(
     aligned_df = enforce_schema_and_types(Model=Model, df=raw_df)
     clean_df = deduplicate_records(df=aligned_df)
     m2m_dfs = extract_m2m_relationships(Model=Model, df=clean_df)
+
+    if Model._conserve_history:
+        if "updated_at" not in clean_df.columns or clean_df["updated_at"].null_count() > 0:
+            raise ValueError(
+                f"SCD2 records for {Model.__name__} require a non-null updated_at value"
+            )
+        clean_df = clean_df.with_columns([
+            pl.from_epoch(pl.col("updated_at"), time_unit="s")
+            .dt.replace_time_zone("UTC")
+            .alias("_valid_from"),
+            pl.lit(
+                None,
+                dtype=pl.Datetime(time_unit="us", time_zone="UTC"),
+            ).alias("_valid_to"),
+            pl.lit(True).alias("_is_current"),
+        ])
 
     # Drop list columns from main table if non-SCD2 (since list cols go into M2M tables)
     if not Model._conserve_history:
@@ -448,7 +476,8 @@ def load_table_dataframe_to_postgres(
             schema=DatabaseSchema.ANALYTICS,
             table_name=table_name,
             df=main_df,
-            conflict_columns=conflict_cols
+            conflict_columns=conflict_cols,
+            is_scd2=Model._conserve_history,
         )
 
     for m2m_table, m2m_df in m2m_dfs.items():

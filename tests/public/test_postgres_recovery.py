@@ -1,0 +1,313 @@
+import os
+import unittest
+import uuid
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import polars as pl
+
+from src.config import (
+    DEV_POSTGRES_HOST,
+    IS_DEV,
+    IS_PROD,
+)
+from src.database import analytics
+from src.database.auth import init_database_engine
+from src.database.core import execute_sql_from_string
+from src.database.types import AnalyticsTask, RawBatchRef
+from src.igdb.models import CompanySchema, GameSchema
+
+
+POSTGRES_INTEGRATION_ENABLED = (
+    os.getenv("RUN_POSTGRES_INTEGRATION_TESTS", "").lower() == "1"
+)
+
+
+@unittest.skipUnless(
+    POSTGRES_INTEGRATION_ENABLED,
+    "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to run against local PostgreSQL.",
+)
+class TestPostgresAnalyticsRecovery(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if (
+            not IS_DEV
+            or IS_PROD
+            or DEV_POSTGRES_HOST.lower() not in {"localhost", "127.0.0.1", "::1"}
+        ):
+            raise RuntimeError(
+                "PostgreSQL integration tests are restricted to local DEV databases."
+            )
+
+        cls.pool = init_database_engine()
+        if cls.pool is None:
+            raise RuntimeError("Could not initialize the local DEV PostgreSQL pool.")
+        cls.pool.wait(timeout=5)
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.pool is not None:
+            cls.pool.close()
+
+    def setUp(self):
+        suffix = uuid.uuid4().hex[:12]
+        self.table_name = f"it_company_{suffix}"
+        self.model = type(
+            f"IntegrationCompanySchema_{suffix}",
+            (CompanySchema,),
+            {
+                "get_table_name": classmethod(
+                    lambda model_cls: self.table_name
+                )
+            },
+        )
+        self.run_id = f"integration-run-{suffix}"
+        self.batch_ref = RawBatchRef(
+            batch_id=9_000_000_000,
+            path="integration/company.json",
+            cursor_value=100,
+            offset_value=0,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.raw_df = pl.DataFrame({
+            "id": [7],
+            "name": ["Integration test studio"],
+            "updated_at": [150],
+        })
+
+        with self.pool.connection() as conn:
+            checkpoint_table_exists = conn.execute(
+                "SELECT to_regclass('logs.ingestion_checkpoints') IS NOT NULL"
+            ).fetchone()[0]
+            if not checkpoint_table_exists:
+                self.skipTest(
+                    "Apply the project log schema before running PostgreSQL integration tests."
+                )
+
+        execute_sql_from_string(self.pool, self.model.build_pg_query())
+
+    def tearDown(self):
+        with self.pool.connection() as conn:
+            conn.execute(
+                """
+                DELETE FROM logs.ingestion_checkpoints
+                WHERE table_name = %s AND layer = 'ANALYTICS'
+                """,
+                (self.model.__name__,),
+            )
+        execute_sql_from_string(
+            self.pool,
+            f'DROP TABLE IF EXISTS public."{self.table_name}" CASCADE',
+        )
+
+    def _read_checkpoint(self):
+        with self.pool.connection() as conn:
+            return conn.execute(
+                """
+                SELECT last_batch_id, current_watermark
+                FROM logs.ingestion_checkpoints
+                WHERE table_name = %s AND layer = 'ANALYTICS'
+                """,
+                (self.model.__name__,),
+            ).fetchone()
+
+    def _read_target_rows(self):
+        with self.pool.connection() as conn:
+            return conn.execute(
+                f'SELECT id, name FROM public."{self.table_name}"'
+            ).fetchall()
+
+    def _read_target_count(self):
+        with self.pool.connection() as conn:
+            return conn.execute(
+                f'SELECT count(*) FROM public."{self.table_name}"'
+            ).fetchone()[0]
+
+    def _run_consumer(self):
+        checkpoint = self._read_checkpoint()
+        task = AnalyticsTask(
+            start_watermark=checkpoint[1] if checkpoint else 100,
+            end_watermark=None,
+            is_fallback=False,
+            event_id=None,
+            last_batch_id=checkpoint[0] if checkpoint else 0,
+        )
+
+        with (
+            patch.object(analytics, "start_ingestion_run"),
+            patch.object(analytics, "complete_ingestion_run"),
+            patch.object(analytics, "ensure_schema"),
+            patch.object(analytics, "_get_watermark_dict", return_value={self.model: task}),
+            patch.object(
+                analytics,
+                "get_unconsumed_raw_batch_refs",
+                side_effect=lambda **kwargs: (
+                    [self.batch_ref]
+                    if kwargs["last_batch_id"] < self.batch_ref.batch_id
+                    else []
+                ),
+            ),
+            patch.object(
+                analytics,
+                "download_and_parse_batches",
+                return_value=self.raw_df,
+            ),
+            patch.object(analytics, "log_to_discord"),
+        ):
+            analytics.consume_batches_to_postgres(
+                azure_client=object(),
+                db_pool=self.pool,
+            )
+
+    def test_sql_and_checkpoint_failures_retry_against_postgres(self):
+        real_execute_sql = analytics.execute_sql_from_string
+
+        def fail_target_upsert_once(*, query, **kwargs):
+            if f"INSERT INTO public.{self.table_name}" in query:
+                raise RuntimeError("injected SQL upsert failure")
+            return real_execute_sql(query=query, **kwargs)
+
+        with patch.object(
+            analytics,
+            "execute_sql_from_string",
+            side_effect=fail_target_upsert_once,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "injected SQL upsert failure"):
+                self._run_consumer()
+
+        self.assertEqual(self._read_target_rows(), [])
+        self.assertIsNone(self._read_checkpoint())
+
+        with patch.object(
+            analytics,
+            "upsert_checkpoint",
+            side_effect=RuntimeError("injected checkpoint failure"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "injected checkpoint failure"):
+                self._run_consumer()
+
+        self.assertEqual(self._read_target_rows(), [(7, "Integration test studio")])
+        self.assertIsNone(self._read_checkpoint())
+
+        self._run_consumer()
+
+        self.assertEqual(self._read_target_rows(), [(7, "Integration test studio")])
+        self.assertEqual(
+            self._read_checkpoint(),
+            (self.batch_ref.batch_id, 150),
+        )
+
+    def test_scd2_batch_retry_after_checkpoint_failure_does_not_duplicate_version(self):
+        original_state = (
+            self.table_name,
+            self.model,
+            self.batch_ref,
+            self.raw_df,
+        )
+        suffix = uuid.uuid4().hex[:12]
+        self.table_name = f"it_games_{suffix}_scd2"
+        self.model = type(
+            f"IntegrationGameSchema_{suffix}",
+            (GameSchema,),
+            {
+                "_endpoint": f"/it_games_{suffix}",
+                "_index_at": (),
+            },
+        )
+        self.batch_ref = RawBatchRef(
+            batch_id=9_000_000_001,
+            path="integration/game.json",
+            cursor_value=100,
+            offset_value=0,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.raw_df = pl.DataFrame({
+            "id": [17],
+            "name": ["Integration test game"],
+            "updated_at": [150],
+            "genres": [[4, 8]],
+        })
+
+        try:
+            execute_sql_from_string(self.pool, self.model.build_pg_query())
+
+            with patch.object(
+                analytics,
+                "upsert_checkpoint",
+                side_effect=RuntimeError("injected checkpoint failure"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "injected checkpoint failure"):
+                    self._run_consumer()
+
+            self.assertEqual(self._read_target_count(), 1)
+            self.assertIsNone(self._read_checkpoint())
+
+            self._run_consumer()
+
+            self.assertEqual(self._read_target_count(), 1)
+            self.assertEqual(
+                self._read_checkpoint(),
+                (self.batch_ref.batch_id, 150),
+            )
+
+            updated_raw_df = pl.DataFrame({
+                "id": [17],
+                "name": ["Updated integration test game"],
+                "updated_at": [200],
+                "genres": [[4, 8]],
+            })
+            analytics.load_table_dataframe_to_postgres(
+                db_pool=self.pool,
+                Model=self.model,
+                task=AnalyticsTask(
+                    start_watermark=150,
+                    end_watermark=None,
+                    is_fallback=False,
+                    event_id=None,
+                    last_batch_id=self.batch_ref.batch_id,
+                ),
+                raw_df=updated_raw_df,
+                max_batch_id=self.batch_ref.batch_id + 1,
+            )
+
+            with self.pool.connection() as conn:
+                versions = conn.execute(
+                    f"""
+                    SELECT name, _is_current, _valid_from, _valid_to
+                    FROM public."{self.table_name}"
+                    WHERE id = 17
+                    ORDER BY _valid_from
+                    """
+                ).fetchall()
+            self.assertEqual(len(versions), 2)
+            self.assertEqual(
+                [(row[0], row[1]) for row in versions],
+                [
+                    ("Integration test game", False),
+                    ("Updated integration test game", True),
+                ],
+            )
+            self.assertEqual(versions[0][3], versions[1][2])
+        finally:
+            with self.pool.connection() as conn:
+                conn.execute(
+                    """
+                    DELETE FROM logs.ingestion_checkpoints
+                    WHERE table_name = %s AND layer = 'ANALYTICS'
+                    """,
+                    (self.model.__name__,),
+                )
+            execute_sql_from_string(
+                self.pool,
+                f'DROP TABLE IF EXISTS public."{self.table_name}" CASCADE',
+            )
+            (
+                self.table_name,
+                self.model,
+                self.batch_ref,
+                self.raw_df,
+            ) = original_state
+
+
+if __name__ == "__main__":
+    unittest.main()
