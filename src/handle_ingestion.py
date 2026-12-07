@@ -17,6 +17,8 @@ from src.database import (
     complete_ingestion_run,
     get_checkpoints,
     get_pending_fallback_events,
+    fallback_queue_lock,
+    prepare_fallback_queue,
     get_recent_columns_snapshot,
     get_recent_schema_hash,
     log_batch,
@@ -71,7 +73,9 @@ def _construct_tables_dict(db_pool: ConnectionPool) -> dict[type, IngestionTask]
     pending_events = get_pending_fallback_events(db_pool, layer="RAW")
     checkpoints = get_checkpoints(db_pool, layer="RAW")
 
-    fallback_map = {event.table_name: event for event in pending_events}
+    fallback_map = {}
+    for event in pending_events:
+        fallback_map.setdefault(event.table_name, event)
 
     resolved: dict[type, IngestionTask] = {}
 
@@ -422,6 +426,15 @@ def _ingest_tables(
 # ================================================================
 
 def do_ingestion(azure_client: DataLakeServiceClient | BlobServiceClient, db_pool: ConnectionPool) -> None:
+    with fallback_queue_lock(db_pool, "RAW"):
+        prepare_fallback_queue(db_pool, "RAW")
+        _do_ingestion_locked(azure_client, db_pool)
+
+
+def _do_ingestion_locked(
+    azure_client: DataLakeServiceClient | BlobServiceClient,
+    db_pool: ConnectionPool,
+) -> None:
     """
     Main ingestion pipeline. Processes pending fallback events or continuous incremental watermarks,
     fetches data from IGDB API, persists raw batches to ADLS, and updates audit state in Postgres.

@@ -38,6 +38,8 @@ from src.database.logs import (
 )
 from src.database.fallback import (
     get_pending_fallback_events, 
+    fallback_queue_lock,
+    prepare_fallback_queue,
     update_fallback_event_status, 
     upsert_fallback_checkpoint
 )
@@ -59,7 +61,9 @@ def _get_watermark_dict(db_pool: ConnectionPool) -> dict[type, AnalyticsTask]:
     checkpoints = get_checkpoints(db_pool, layer='ANALYTICS')
 
     # Index pending fallback events by table_name for O(1) lookup
-    fallback_map = {event.table_name: event for event in pending_events}
+    fallback_map = {}
+    for event in pending_events:
+        fallback_map.setdefault(event.table_name, event)
 
     resolved: dict[type, AnalyticsTask] = {}
 
@@ -529,6 +533,24 @@ def load_table_dataframe_to_postgres(
 
 def consume_batches_to_postgres(
     azure_client: DataLakeServiceClient | BlobServiceClient, 
+    db_pool: ConnectionPool,
+    stop_event: threading.Event | None = None,
+    poll_interval: float = 1.0,
+    batch_limit: int = 10,
+) -> None:
+    with fallback_queue_lock(db_pool, "ANALYTICS"):
+        prepare_fallback_queue(db_pool, "ANALYTICS")
+        _consume_batches_to_postgres_locked(
+            azure_client=azure_client,
+            db_pool=db_pool,
+            stop_event=stop_event,
+            poll_interval=poll_interval,
+            batch_limit=batch_limit,
+        )
+
+
+def _consume_batches_to_postgres_locked(
+    azure_client: DataLakeServiceClient | BlobServiceClient,
     db_pool: ConnectionPool,
     stop_event: threading.Event | None = None,
     poll_interval: float = 1.0,

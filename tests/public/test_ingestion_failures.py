@@ -1,5 +1,6 @@
 import threading
 import unittest
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from unittest.mock import call, patch
 
@@ -86,6 +87,8 @@ class TestIngestionFailures(unittest.TestCase):
             patch.object(analytics, "start_ingestion_run"),
             patch.object(analytics, "complete_ingestion_run") as complete_run,
             patch.object(analytics, "ensure_schema"),
+            patch.object(analytics, "fallback_queue_lock", return_value=nullcontext()),
+            patch.object(analytics, "prepare_fallback_queue"),
             patch.object(analytics, "_get_watermark_dict", side_effect=get_task),
             patch.object(analytics, "get_unconsumed_raw_batch_refs", side_effect=get_raw_refs),
             patch.object(analytics, "download_and_parse_batches", return_value=raw_df),
@@ -331,6 +334,8 @@ class TestIngestionFailures(unittest.TestCase):
         )
         pool = object()
         with (
+            patch.object(ingestion, "fallback_queue_lock", return_value=nullcontext()),
+            patch.object(ingestion, "prepare_fallback_queue"),
             patch.object(ingestion, "start_ingestion_run"),
             patch.object(
                 ingestion,

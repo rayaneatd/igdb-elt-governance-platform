@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 import polars as pl
 from src.database.analytics import (
     enforce_schema_and_types,
@@ -90,7 +91,8 @@ class TestAnalyticsPipeline(unittest.TestCase):
             "name": ["Valid Game", "Corrupted Record"]
         })
 
-        self.assertFalse(run_dq_checks(GameSchema, invalid_df))
+        with patch("src.database.analytics.log_to_discord"):
+            self.assertFalse(run_dq_checks(GameSchema, invalid_df))
 
 
 if __name__ == "__main__":

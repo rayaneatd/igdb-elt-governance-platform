@@ -46,9 +46,10 @@ from .logs import (
 
 from .fallback import (
     get_pending_fallback_events,
+    fallback_queue_lock,
+    prepare_fallback_queue,
     update_fallback_event_status,
     upsert_fallback_checkpoint
 )
 
 from .analytics import ingest_batches_to_postgres, consume_batches_to_postgres
-

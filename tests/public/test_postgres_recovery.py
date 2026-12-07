@@ -14,6 +14,11 @@ from src.config import (
 from src.database import analytics
 from src.database.auth import init_database_engine
 from src.database.core import execute_sql_from_string
+from src.database.fallback import (
+    fallback_queue_lock,
+    get_pending_fallback_events,
+    prepare_fallback_queue,
+)
 from src.database.types import AnalyticsTask, RawBatchRef
 from src.igdb.models import CompanySchema, GameSchema
 
@@ -122,6 +127,80 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
             return conn.execute(
                 f'SELECT count(*) FROM public."{self.table_name}"'
             ).fetchone()[0]
+
+    def test_fallback_queue_orders_events_and_blocks_failed_head(self):
+        suffix = uuid.uuid4().hex[:12]
+        table_name = f"IntegrationQueue_{suffix}"
+        oldest_id = str(uuid.uuid4())
+        newest_id = str(uuid.uuid4())
+        created_at = datetime.now(timezone.utc)
+
+        try:
+            with self.pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.executemany(
+                        """
+                        INSERT INTO logs.fallback_events
+                            (event_id, table_name, layer, start_watermark,
+                             end_watermark, status, created_at)
+                        VALUES (%s, %s, 'RAW', %s, %s, 'PENDING', %s)
+                        """,
+                        [
+                            (oldest_id, table_name, 100, 200, created_at),
+                            (newest_id, table_name, 200, 300, created_at),
+                        ],
+                    )
+
+            events = [
+                event
+                for event in get_pending_fallback_events(self.pool, "RAW")
+                if event.table_name == table_name
+            ]
+            self.assertEqual(
+                [event.event_id for event in events],
+                sorted([oldest_id, newest_id]),
+            )
+
+            with self.pool.connection() as conn:
+                conn.execute(
+                    "UPDATE logs.fallback_events SET status = 'FAILED' WHERE event_id = %s",
+                    (events[0].event_id,),
+                )
+            with self.assertRaisesRegex(RuntimeError, "blocked by failed event"):
+                prepare_fallback_queue(self.pool, "RAW")
+        finally:
+            with self.pool.connection() as conn:
+                conn.execute(
+                    """
+                    DELETE FROM logs.fallback_events
+                    WHERE event_id = %s::uuid OR event_id = %s::uuid
+                    """,
+                    (oldest_id, newest_id),
+                )
+
+    def test_fallback_queue_lock_serializes_workers(self):
+        lock_name = "fallback-queue:RAW"
+        with fallback_queue_lock(self.pool, "RAW"):
+            with self.pool.connection() as conn:
+                acquired = conn.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
+                    (lock_name,),
+                ).fetchone()[0]
+                self.assertFalse(acquired)
+
+        with self.pool.connection() as conn:
+            acquired = conn.execute(
+                "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
+                (lock_name,),
+            ).fetchone()[0]
+            try:
+                self.assertTrue(acquired)
+            finally:
+                if acquired:
+                    conn.execute(
+                        "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
+                        (lock_name,),
+                    )
 
     def _run_consumer(self):
         checkpoint = self._read_checkpoint()

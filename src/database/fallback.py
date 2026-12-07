@@ -1,9 +1,69 @@
+from contextlib import contextmanager
 from psycopg_pool import ConnectionPool
 from psycopg.rows import dict_row
 from typing import Literal
+from collections.abc import Iterator
 
 from .core import _execute
 from .types import FallbackEvent
+
+
+@contextmanager
+def fallback_queue_lock(
+    pool: ConnectionPool,
+    layer: Literal["RAW", "ANALYTICS"],
+) -> Iterator[None]:
+    """Serialize fallback queue consumers for a layer across processes."""
+    lock_name = f"fallback-queue:{layer}"
+    with pool.connection() as conn:
+        conn.execute(
+            "SELECT pg_advisory_lock(hashtextextended(%s, 0))",
+            (lock_name,),
+        )
+        try:
+            yield
+        finally:
+            conn.execute(
+                "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
+                (lock_name,),
+            )
+
+
+def prepare_fallback_queue(
+    pool: ConnectionPool,
+    layer: Literal["RAW", "ANALYTICS"],
+) -> None:
+    """Recover interrupted work and stop rather than skip a failed queue head."""
+    with pool.connection() as conn:
+        conn.execute(
+            """
+            UPDATE logs.fallback_events
+            SET status = 'PENDING', completed_at = NULL
+            WHERE layer = %s AND status = 'IN_PROGRESS'
+            """,
+            (layer,),
+        )
+        failed_head = conn.execute(
+            """
+            SELECT event_id::text, table_name
+            FROM (
+                SELECT DISTINCT ON (table_name)
+                    event_id, table_name, status
+                FROM logs.fallback_events
+                WHERE layer = %s AND status <> 'COMPLETED'
+                ORDER BY table_name, created_at ASC, event_id ASC
+            ) AS queue_heads
+            WHERE status = 'FAILED'
+            LIMIT 1
+            """,
+            (layer,),
+        ).fetchone()
+        if failed_head:
+            raise RuntimeError(
+                f"Fallback queue for {layer}.{failed_head[1]} is blocked by "
+                f"failed event {failed_head[0]}; retry or resolve it before "
+                "processing newer events."
+            )
 
 
 def get_pending_fallback_events(
@@ -15,7 +75,7 @@ def get_pending_fallback_events(
         SELECT event_id::text, table_name, layer, start_watermark, end_watermark, status
         FROM logs.fallback_events
         WHERE status = 'PENDING' AND layer = %(layer)s
-        ORDER BY created_at ASC;
+        ORDER BY created_at ASC, event_id ASC;
     """
     with pool.connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
