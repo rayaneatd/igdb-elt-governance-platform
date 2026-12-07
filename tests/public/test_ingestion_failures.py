@@ -19,6 +19,81 @@ class FakeModel:
 
 
 class TestIngestionFailures(unittest.TestCase):
+    def test_empty_api_response_is_not_logged_as_a_raw_batch(self):
+        task = ingestion.IngestionTask(
+            cursor=100,
+            end_watermark=None,
+            last_id=0,
+            offset=0,
+            is_fallback_event=False,
+            event_id=None,
+        )
+        with (
+            patch.object(ingestion.bucket, "acquire"),
+            patch.object(ingestion, "get_recent_schema_hash", return_value=None),
+            patch.object(ingestion, "detect_and_log_schema_change"),
+            patch.object(ingestion, "extract_igdb_data", return_value=[]),
+            patch.object(ingestion, "_save_raw_batch") as save_raw_batch,
+            patch.object(ingestion, "log_batch") as log_batch,
+            patch.object(ingestion, "upsert_checkpoint"),
+            patch.object(ingestion, "upsert_fallback_checkpoint"),
+        ):
+            ingestion._ingest_tables(
+                db_pool=object(),
+                azure_client=object(),
+                Model=FakeModel,
+                task=task,
+                run_id="run-id",
+            )
+
+        self.assertEqual(log_batch.call_args.kwargs["status"], "EMPTY")
+        save_raw_batch.assert_not_called()
+
+    def test_storage_failure_is_not_logged_as_successful_raw_batch(self):
+        task = ingestion.IngestionTask(
+            cursor=100,
+            end_watermark=None,
+            last_id=0,
+            offset=0,
+            is_fallback_event=False,
+            event_id=None,
+        )
+        with (
+            patch.object(ingestion.bucket, "acquire"),
+            patch.object(ingestion, "get_recent_schema_hash", return_value=None),
+            patch.object(ingestion, "detect_and_log_schema_change"),
+            patch.object(
+                ingestion,
+                "extract_igdb_data",
+                return_value=[{"id": 1, "updated_at": 150}],
+            ),
+            patch.object(
+                ingestion,
+                "_save_raw_batch",
+                side_effect=OSError("storage unavailable"),
+            ),
+            patch.object(ingestion, "log_batch") as log_batch,
+            patch.object(ingestion, "upsert_checkpoint") as upsert_checkpoint,
+            patch.object(ingestion, "upsert_fallback_checkpoint") as upsert_fallback_checkpoint,
+            patch.object(ingestion, "log_to_discord"),
+        ):
+            with self.assertRaisesRegex(OSError, "storage unavailable"):
+                ingestion._ingest_tables(
+                    db_pool=object(),
+                    azure_client=object(),
+                    Model=FakeModel,
+                    task=task,
+                    run_id="run-id",
+                )
+
+        self.assertEqual(log_batch.call_args.kwargs["status"], "FAILED")
+        self.assertEqual(
+            log_batch.call_args.kwargs["error_message"],
+            "storage unavailable",
+        )
+        upsert_checkpoint.assert_not_called()
+        upsert_fallback_checkpoint.assert_not_called()
+
     def test_table_failure_is_reraised_and_fallback_is_failed(self):
         task = ingestion.IngestionTask(
             cursor=100,

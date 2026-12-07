@@ -72,6 +72,7 @@ class TestBatchTracking(unittest.TestCase):
         # Ensure batch_id > last_batch_id is passed in the query
         executed_query, executed_params = mock_cur.execute.call_args[0]
         self.assertIn("batch_id > %(last_batch_id)s", executed_query)
+        self.assertIn("status = 'SUCCESS'", executed_query)
         self.assertEqual(executed_params["last_batch_id"], 10)
 
 

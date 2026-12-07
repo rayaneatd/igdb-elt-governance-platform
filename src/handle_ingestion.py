@@ -263,36 +263,55 @@ def _ingest_tables(
             
             start_time = time.perf_counter()
             batch = []
-            batch_status = "SUCCESS"
-            batch_err = None
             now = datetime.now(timezone.utc)
-            
+
+            def record_batch_attempt(status: str, error_message: str | None = None) -> None:
+                log_batch(
+                    pool=db_pool,
+                    run_id=run_id,
+                    table_name=Model.__name__,
+                    layer="RAW",
+                    status=status,
+                    cursor_value=cursor,
+                    offset_value=offset,
+                    records_count=len(batch),
+                    duration_ms=int((time.perf_counter() - start_time) * 1000),
+                    query_sent=query,
+                    created_at=now,
+                    error_message=error_message
+                )
+
             try:
                 batch = extract_igdb_data(
                     url=f"{BASE_IGDB_URL}{Model._endpoint}",
                     query=query,
                     timeout=10
                 )
-            except Exception as extract_err:
-                batch_status = "FAILED"
-                batch_err = str(extract_err)
+                if batch:
+                    for record in batch:
+                        if "updated_at" not in record or "id" not in record:
+                            raise ValueError(
+                                f"Record missing 'updated_at' or 'id' for {Model.__name__}: {record}"
+                            )
+                    _save_raw_batch(
+                        azure_client=azure_client,
+                        Model=Model,
+                        batch=batch,
+                        cursor=cursor,
+                        offset=offset,
+                        now=now
+                    )
+            except Exception as batch_error:
+                try:
+                    record_batch_attempt("FAILED", str(batch_error))
+                except Exception as logging_error:
+                    batch_error.add_note(
+                        f"Failed to record RAW batch failure: {logging_error}"
+                    )
                 raise
-            finally:
-                elapsed_ms = int((time.perf_counter() - start_time) * 1000)
-                log_batch(
-                    pool=db_pool,
-                    run_id=run_id,
-                    table_name=Model.__name__,
-                    layer="RAW",
-                    status=batch_status,
-                    cursor_value=cursor,
-                    offset_value=offset,
-                    records_count=len(batch) if batch else 0,
-                    duration_ms=elapsed_ms,
-                    query_sent=query,
-                    created_at=now,
-                    error_message=batch_err
-                )
+            else:
+                record_batch_attempt("SUCCESS" if batch else "EMPTY")
+
             if not batch:
                 if is_fallback_event and event_id:
                     update_fallback_event_status(
@@ -318,20 +337,6 @@ def _ingest_tables(
                         layer="RAW",
                         fallback_watermark=max_seen)
                 break
-            # Validate records
-            for record in batch:
-                if "updated_at" not in record or "id" not in record:
-                    raise ValueError(
-                        f"Record missing 'updated_at' or 'id' for {Model.__name__}: {record}"
-                    )
-            # Persist raw page to ADLS Raw zone
-            _save_raw_batch(
-                azure_client=azure_client, 
-                Model=Model, 
-                batch=batch, 
-                cursor=cursor, 
-                offset=offset,
-                now=now)
             event_records_count += len(batch)
             batch_max_ts = max(r["updated_at"] for r in batch)
             batch_max_id_for_ts = max(r["id"] for r in batch if r["updated_at"] == batch_max_ts)
