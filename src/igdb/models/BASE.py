@@ -221,7 +221,7 @@ class BaseIGDBSchema(pt.Model):
         Constructs a complete Apicalypse query string for the IGDB API.
 
         Parameters:
-        - last_update_value: Unix timestamp to fetch only records updated after this date.
+        - last_update_value: Inclusive Unix timestamp watermark for incremental reads.
         - filters: Additional custom Apicalypse filter conditions (e.g., "platforms = (48)").
         - sort: Sorting criteria (defaults to ascending order of update time).
         - limit: Maximum number of records to return (capped at 500).

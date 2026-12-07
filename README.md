@@ -8,6 +8,8 @@ For the configured IGDB entities, the pipeline fetches API pages, stores success
 
 In incremental analytics runs, successful raw batches are discovered by their monotonic `batch_id`. The loader applies each entity's model schema, deduplicates records, checks primary keys, extracts list relationships into join tables and upserts data through PostgreSQL staging tables. Games use an SCD2 table keyed by `id` and IGDB's `updated_at`; newer versions close the previous current version. Other configured entities use regular tables. Targeted time-window replays are tracked separately from the normal incremental checkpoint.
 
+RAW incremental queries use an inclusive `updated_at >= checkpoint` watermark and sort by `updated_at` ascending. That deliberately rereads records at the boundary; primary-key upserts and the SCD2 key (`id`, `_valid_from`) make retries idempotent, while duplicate IDs within a batch are reduced to the newest `updated_at`. This assumes IGDB exposes a useful, increasing `updated_at`: a correction arriving later with an older timestamp than the checkpoint can be missed. The pipeline also has no deletion/tombstone handling, so source deletions are not reflected automatically.
+
 The pipeline records run and batch history in PostgreSQL. IGDB schema signatures and detected column changes are recorded for review; this is an audit mechanism, not automatic schema migration. The Flask dashboard exposes market data and pipeline activity.
 
 ### Failure and recovery boundaries

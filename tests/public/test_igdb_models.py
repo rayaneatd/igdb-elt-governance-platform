@@ -6,8 +6,7 @@ class TestIGDBModels(unittest.TestCase):
 
     def test_apicalypse_query_builder_contains_declared_fields(self):
         """
-        Verifies that the Apicalypse query builder correctly formats requested IGDB fields
-        and respects limit/watermark conditions.
+        Verifies that the query uses an inclusive watermark so boundary records can be replayed.
         """
         query = GameSchema.build_query(
             last_update_value=1700000000,
@@ -19,6 +18,7 @@ class TestIGDBModels(unittest.TestCase):
         self.assertIn("name", query)
         self.assertIn("rating", query)
         self.assertIn("where updated_at >= 1700000000;", query)
+        self.assertIn("sort updated_at asc;", query)
         self.assertIn("limit 500;", query)
 
     def test_table_name_resolution_scd1_vs_scd2(self):
