@@ -1,15 +1,23 @@
 # IGDB Market Data Pipeline
 
-I built this project to collect video game data from the IGDB API and make it easier to explore. It is a local portfolio project, not a production deployment.
+I built this project to collect video game data from IGDB, keep a raw copy of each API batch and make the data easier to explore. It is a local portfolio project; Azure deployment has not been completed.
 
-## What it does
+## Pipeline contract
 
-- Fetches games, companies, genres, platforms and release dates from IGDB.
-- Saves raw API batches to Azurite locally, then transforms them with Polars and loads analytics tables into PostgreSQL.
-- Tracks ingestion progress and batch history in PostgreSQL. Supports incremental runs and targeted replays.
-- Provides a Flask dashboard for browsing market data and pipeline activity.
+For the configured IGDB entities, the pipeline fetches API pages, stores successful responses as raw JSON, then transforms and loads available raw batches into PostgreSQL. RAW ingestion and ANALYTICS consumption have separate per-table checkpoints, so progress in one layer does not stand in for progress in the other.
 
-Game records retain history; related entities are loaded into PostgreSQL tables, with list relationships split into join tables.
+In incremental analytics runs, successful raw batches are discovered by their monotonic `batch_id`. The loader applies each entity's model schema, deduplicates records, checks primary keys, extracts list relationships into join tables and upserts data through PostgreSQL staging tables. Games use a history-preserving SCD2 table; other configured entities use regular tables. Targeted time-window replays are tracked separately from the normal incremental checkpoint.
+
+The pipeline records run and batch history in PostgreSQL. IGDB schema signatures and detected column changes are recorded for review; this is an audit mechanism, not automatic schema migration. The Flask dashboard exposes market data and pipeline activity.
+
+### Failure and recovery boundaries
+
+- RAW API page attempts are recorded as successful or failed. A raw page is saved before the normal RAW checkpoint is advanced.
+- ANALYTICS advances its batch checkpoint after loading a batch, and records the consumer run as failed when batch processing raises an error.
+- RAW table-level errors are logged and alerted, but the current ingestion handler catches them before they reach the run-level handler. As a result, a RAW run can be marked completed even when a table failed. Run status should not yet be treated as proof that every configured table succeeded.
+- Targeted replays are supported, but multiple pending replay events for the same table are not yet guaranteed to be processed in FIFO order.
+
+These are the current code paths, not a claim of end-to-end exactly-once delivery. Retry behavior, crash recovery and duplicate-free replay still need dedicated failure-injection tests before making stronger guarantees.
 
 ## How it fits together
 

@@ -40,6 +40,13 @@ from src.utils.types import ChangedColumns, TypeChange
 bucket = TokenBucket(capacity=4, fill_rate=4) # 4 req/s
 
 
+def _send_failure_alert(message: str, level: AlertLevel, error: Exception) -> None:
+    try:
+        log_to_discord(message, level=level)
+    except Exception as alert_error:
+        error.add_note(f"Failed to send Discord alert: {alert_error}")
+
+
 @dataclass(slots=True)
 class IngestionTask:
     """Represents resolved ingestion parameter state for a table."""
@@ -217,8 +224,8 @@ def _ingest_tables(
 
     Args:
         task: IngestionTask dataclass with cursor, offset, last_id, end_watermark, is_fallback_event, event_id
-    Returns:
-        True if success, False if failed (logs to discord)
+    Raises:
+        Exception: If ingestion fails after logging the error.
 
     Logic:
         - paginates by 500, resets offset to 0 + cursor=max_seen at 10000
@@ -235,19 +242,18 @@ def _ingest_tables(
     max_seen = cursor
     event_records_count = 0
 
-    if is_fallback_event and event_id:
-        update_fallback_event_status(db_pool, event_id, status="IN_PROGRESS")
-
-    detect_and_log_schema_change(
-        db_pool=db_pool,
-        Model=Model,
-        run_id=run_id,
-        recent_schema_hash=get_recent_schema_hash(db_pool, Model.__name__),
-        current_schema_hash=Model.get_signature()
-    )
-
-    # batch processing
     try:
+        if is_fallback_event and event_id:
+            update_fallback_event_status(db_pool, event_id, status="IN_PROGRESS")
+
+        detect_and_log_schema_change(
+            db_pool=db_pool,
+            Model=Model,
+            run_id=run_id,
+            recent_schema_hash=get_recent_schema_hash(db_pool, Model.__name__),
+            current_schema_hash=Model.get_signature()
+        )
+
         while True:
             bucket.acquire()
             query = Model.build_query(
@@ -270,13 +276,6 @@ def _ingest_tables(
             except Exception as extract_err:
                 batch_status = "FAILED"
                 batch_err = str(extract_err)
-                if is_fallback_event and event_id:
-                    update_fallback_event_status(
-                        db_pool,
-                        event_id,
-                        status="FAILED",
-                        error_message=batch_err
-                    )
                 raise
             finally:
                 elapsed_ms = int((time.perf_counter() - start_time) * 1000)
@@ -398,8 +397,20 @@ def _ingest_tables(
         max_len = 1900
         if len(msg) > max_len:
             msg = msg[:200] + "\n...\n" + msg[-(max_len - 200):]
-        log_to_discord(msg=f"```\n{msg}\n```", level=AlertLevel.WARNING)
-        
+        if is_fallback_event and event_id:
+            try:
+                update_fallback_event_status(
+                    db_pool,
+                    event_id,
+                    status="FAILED",
+                    error_message=str(e)
+                )
+            except Exception as status_err:
+                e.add_note(
+                    f"Failed to mark fallback event {event_id} as FAILED: {status_err}"
+                )
+        _send_failure_alert(f"```\n{msg}\n```", AlertLevel.WARNING, e)
+        raise
 
 # ================================================================
 # 4. MAIN ORCHESTRATOR
@@ -432,6 +443,7 @@ def do_ingestion(azure_client: DataLakeServiceClient | BlobServiceClient, db_poo
     except Exception as e:
         run_status = "FAILED"
         run_error = str(e)
-        log_to_discord(f"Pipeline orchestration run failed: {e}", level=AlertLevel.ERROR)
+        _send_failure_alert(f"Pipeline orchestration run failed: {e}", AlertLevel.ERROR, e)
+        raise
     finally:
         complete_ingestion_run(db_pool, run_id, run_status, run_error)
