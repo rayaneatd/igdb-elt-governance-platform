@@ -498,9 +498,9 @@ def load_table_dataframe_to_postgres(
     # Checkpoints and Fallbacks
     if task.is_fallback and task.event_id:
         update_fallback_event_status(
-            db_pool, 
-            task.event_id, 
-            status="COMPLETED", 
+            db_pool,
+            task.event_id,
+            status="IN_PROGRESS",
             records_processed=len(main_df)
         )
     else:
@@ -525,9 +525,9 @@ def load_table_dataframe_to_postgres(
             layer='ANALYTICS', 
             fallback_watermark=new_watermark
         )
-        task.last_batch_id = max_batch_id
         task.start_watermark = new_watermark
 
+    task.last_batch_id = max_batch_id
     return len(main_df)
 
 
@@ -587,6 +587,27 @@ def _consume_batches_to_postgres_locked(
                 )
 
                 if not refs:
+                    if task.is_fallback and task.event_id:
+                        checkpoint = get_checkpoints(
+                            db_pool,
+                            layer="ANALYTICS",
+                        ).get(Model.__name__)
+                        update_fallback_event_status(
+                            db_pool,
+                            task.event_id,
+                            status="COMPLETED",
+                        )
+                        task.start_watermark = (
+                            checkpoint.current_watermark
+                            if checkpoint and checkpoint.current_watermark > 0
+                            else Model._starting_point
+                        )
+                        task.last_batch_id = (
+                            checkpoint.last_batch_id if checkpoint else 0
+                        )
+                        task.end_watermark = None
+                        task.is_fallback = False
+                        task.event_id = None
                     continue
 
                 paths = [r.path for r in refs]
@@ -608,19 +629,25 @@ def _consume_batches_to_postgres_locked(
                             flush=True
                         )
                     else:
-                        # Advance batch_id even if batches were empty
-                        task.last_batch_id = max_batch_id
-                        upsert_checkpoint(
-                            pool=db_pool,
-                            table_name=Model.__name__,
-                            current_watermark=task.start_watermark,
-                            last_id=0,
-                            layer="ANALYTICS",
-                            offset_val=0,
-                            run_id=None,
-                            last_batch_id=max_batch_id
-                        )
+                        if task.is_fallback and task.event_id:
+                            update_fallback_event_status(
+                                db_pool,
+                                task.event_id,
+                                status="IN_PROGRESS",
+                            )
+                        else:
+                            upsert_checkpoint(
+                                pool=db_pool,
+                                table_name=Model.__name__,
+                                current_watermark=task.start_watermark,
+                                last_id=0,
+                                layer="ANALYTICS",
+                                offset_val=0,
+                                run_id=None,
+                                last_batch_id=max_batch_id
+                            )
 
+                    task.last_batch_id = max_batch_id
                     batches_processed_round += len(refs)
 
                 except Exception as load_err:

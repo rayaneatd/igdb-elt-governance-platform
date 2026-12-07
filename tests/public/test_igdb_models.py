@@ -21,6 +21,14 @@ class TestIGDBModels(unittest.TestCase):
         self.assertIn("sort updated_at asc;", query)
         self.assertIn("limit 500;", query)
 
+    def test_full_load_model_query_preserves_replay_watermark_bounds(self):
+        query = GenreSchema.build_query(
+            last_update_value=100,
+            filters="updated_at >= 100 & updated_at <= 200",
+        )
+
+        self.assertIn("where (updated_at >= 100 & updated_at <= 200);", query)
+
     def test_table_name_resolution_scd1_vs_scd2(self):
         """
         Ensures table name resolution appends '_scd2' suffix if _conserve_history is enabled.

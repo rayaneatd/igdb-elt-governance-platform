@@ -19,6 +19,7 @@ from src.database.fallback import (
     get_pending_fallback_events,
     prepare_fallback_queue,
 )
+from src.database.logs import get_unconsumed_raw_batch_refs
 from src.database.types import AnalyticsTask, RawBatchRef
 from src.igdb.models import CompanySchema, GameSchema
 
@@ -201,6 +202,141 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
                         "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
                         (lock_name,),
                     )
+
+    def test_analytics_replay_includes_raw_batches_at_start_watermark(self):
+        table_name = f"IntegrationReplayRange_{uuid.uuid4().hex[:12]}"
+        run_id = str(uuid.uuid4())
+        start_watermark = 100
+        end_watermark = 200
+
+        try:
+            with self.pool.connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO logs.ingestion_runs (run_id, layer, status)
+                    VALUES (%s, 'RAW', 'COMPLETED')
+                    """,
+                    (run_id,),
+                )
+                with conn.cursor() as cur:
+                    cur.executemany(
+                        """
+                        INSERT INTO logs.batch_logs
+                            (run_id, table_name, layer, status, cursor_value,
+                             offset_value, records_count, duration_ms)
+                        VALUES (%s, %s, 'RAW', %s, %s, %s, 1, 1)
+                        """,
+                        [
+                            (run_id, table_name, "SUCCESS", 99, 0),
+                            (run_id, table_name, "SUCCESS", 100, 0),
+                            (run_id, table_name, "SUCCESS", 100, 500),
+                            (run_id, table_name, "SUCCESS", 200, 0),
+                            (run_id, table_name, "SUCCESS", 201, 0),
+                            (run_id, table_name, "FAILED", 100, 1000),
+                        ],
+                    )
+
+            first_page = get_unconsumed_raw_batch_refs(
+                pool=self.pool,
+                table_name=table_name,
+                endpoint="/integration_replay",
+                start_watermark=start_watermark,
+                end_watermark=end_watermark,
+                limit=2,
+            )
+            second_page = get_unconsumed_raw_batch_refs(
+                pool=self.pool,
+                table_name=table_name,
+                endpoint="/integration_replay",
+                start_watermark=start_watermark,
+                end_watermark=end_watermark,
+                last_batch_id=first_page[-1].batch_id,
+                limit=2,
+            )
+
+            self.assertEqual(
+                [(ref.cursor_value, ref.offset_value) for ref in first_page],
+                [(100, 0), (100, 500)],
+            )
+            self.assertEqual(
+                [(ref.cursor_value, ref.offset_value) for ref in second_page],
+                [(200, 0)],
+            )
+        finally:
+            with self.pool.connection() as conn:
+                conn.execute("DELETE FROM logs.batch_logs WHERE run_id = %s", (run_id,))
+                conn.execute("DELETE FROM logs.ingestion_runs WHERE run_id = %s", (run_id,))
+
+    def test_analytics_replay_loads_pages_before_completing_event(self):
+        event_id = str(uuid.uuid4())
+        task = AnalyticsTask(
+            start_watermark=100,
+            end_watermark=200,
+            is_fallback=True,
+            event_id=event_id,
+            last_batch_id=0,
+        )
+        ref_queries = []
+
+        with self.pool.connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO logs.fallback_events
+                    (event_id, table_name, layer, start_watermark,
+                     end_watermark, status)
+                VALUES (%s, %s, 'ANALYTICS', 100, 200, 'PENDING')
+                """,
+                (event_id, self.model.__name__),
+            )
+
+        def find_refs(*, last_batch_id, end_watermark, **_kwargs):
+            ref_queries.append((last_batch_id, end_watermark))
+            if end_watermark is None:
+                return []
+            if last_batch_id == 0:
+                return [self.batch_ref]
+            if last_batch_id == self.batch_ref.batch_id:
+                return []
+            raise AssertionError(f"Unexpected replay batch cursor: {last_batch_id}")
+
+        try:
+            with (
+                patch.object(analytics, "start_ingestion_run"),
+                patch.object(analytics, "complete_ingestion_run"),
+                patch.object(analytics, "ensure_schema"),
+                patch.object(analytics, "_get_watermark_dict", return_value={self.model: task}),
+                patch.object(analytics, "get_unconsumed_raw_batch_refs", side_effect=find_refs),
+                patch.object(analytics, "download_and_parse_batches", return_value=self.raw_df),
+                patch.object(analytics, "log_to_discord"),
+            ):
+                analytics.consume_batches_to_postgres(
+                    azure_client=object(),
+                    db_pool=self.pool,
+                )
+
+            with self.pool.connection() as conn:
+                event = conn.execute(
+                    """
+                    SELECT status, records_processed
+                    FROM logs.fallback_events
+                    WHERE event_id = %s
+                    """,
+                    (event_id,),
+                ).fetchone()
+
+            self.assertEqual(event, ("COMPLETED", 1))
+            self.assertEqual(self._read_target_rows(), [(7, "Integration test studio")])
+            self.assertIsNone(self._read_checkpoint())
+            self.assertEqual(
+                ref_queries,
+                [(0, 200), (self.batch_ref.batch_id, 200)],
+            )
+        finally:
+            with self.pool.connection() as conn:
+                conn.execute(
+                    "DELETE FROM logs.fallback_events WHERE event_id = %s",
+                    (event_id,),
+                )
 
     def _run_consumer(self):
         checkpoint = self._read_checkpoint()

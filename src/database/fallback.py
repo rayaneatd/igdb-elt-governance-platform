@@ -93,10 +93,10 @@ def update_fallback_event_status(
     """Updates status and metrics for a fallback event."""
     query = """
         UPDATE logs.fallback_events
-        SET status = %(status)s,
+        SET status = %(status)s::VARCHAR,
             records_processed = records_processed + %(records_processed)s,
             error_message = %(error_message)s,
-            completed_at = CASE WHEN %(status)s IN ('COMPLETED', 'FAILED') THEN CURRENT_TIMESTAMP ELSE completed_at END
+            completed_at = CASE WHEN %(status)s::VARCHAR IN ('COMPLETED', 'FAILED') THEN CURRENT_TIMESTAMP ELSE completed_at END
         WHERE event_id = %(event_id)s::uuid;
     """
     _execute(pool, query, {

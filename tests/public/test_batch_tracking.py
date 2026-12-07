@@ -75,6 +75,31 @@ class TestBatchTracking(unittest.TestCase):
         self.assertIn("status = 'SUCCESS'", executed_query)
         self.assertEqual(executed_params["last_batch_id"], 10)
 
+    def test_replay_batch_query_includes_start_watermark(self):
+        mock_pool = MagicMock()
+        mock_conn = MagicMock()
+        mock_cur = MagicMock()
+        mock_pool.connection.return_value.__enter__.return_value = mock_conn
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cur
+        mock_cur.fetchall.return_value = []
+
+        get_unconsumed_raw_batch_refs(
+            pool=mock_pool,
+            table_name="GameSchema",
+            endpoint="/games",
+            start_watermark=100,
+            end_watermark=200,
+            full_load=True,
+        )
+
+        executed_query, executed_params = mock_cur.execute.call_args[0]
+        self.assertIn("cursor_value >= %(start_watermark)s", executed_query)
+        self.assertIn("cursor_value <= %(end_watermark)s", executed_query)
+        self.assertIn("batch_id > %(last_batch_id)s", executed_query)
+        self.assertEqual(executed_params["start_watermark"], 100)
+        self.assertEqual(executed_params["end_watermark"], 200)
+        self.assertEqual(executed_params["last_batch_id"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -262,6 +262,11 @@ def _ingest_tables(
             bucket.acquire()
             query = Model.build_query(
                 last_update_value=cursor,
+                filters=(
+                    f"updated_at >= {cursor} & updated_at <= {end_watermark}"
+                    if is_fallback_event and end_watermark is not None
+                    else ""
+                ),
                 offset=offset
             )
             

@@ -16,8 +16,8 @@ class FakeModel:
     _endpoint = "/games"
 
     @classmethod
-    def build_query(cls, last_update_value, offset):
-        return "fields id;"
+    def build_query(cls, last_update_value, offset, filters=""):
+        return f"fields id; where ({filters}); offset {offset};"
 
     @classmethod
     def get_signature(cls):
@@ -227,6 +227,38 @@ class TestIngestionFailures(unittest.TestCase):
 
         self.assertEqual(log_batch.call_args.kwargs["status"], "EMPTY")
         save_raw_batch.assert_not_called()
+
+    def test_raw_replay_query_is_bounded_by_both_watermarks(self):
+        task = ingestion.IngestionTask(
+            cursor=100,
+            end_watermark=200,
+            last_id=0,
+            offset=0,
+            is_fallback_event=True,
+            event_id="event-id",
+        )
+        with (
+            patch.object(ingestion.bucket, "acquire"),
+            patch.object(ingestion, "get_recent_schema_hash", return_value=None),
+            patch.object(ingestion, "detect_and_log_schema_change"),
+            patch.object(ingestion, "extract_igdb_data", return_value=[]) as extract,
+            patch.object(ingestion, "_save_raw_batch"),
+            patch.object(ingestion, "log_batch"),
+            patch.object(ingestion, "upsert_checkpoint"),
+            patch.object(ingestion, "upsert_fallback_checkpoint"),
+            patch.object(ingestion, "update_fallback_event_status"),
+        ):
+            ingestion._ingest_tables(
+                db_pool=object(),
+                azure_client=object(),
+                Model=CompanySchema,
+                task=task,
+                run_id="run-id",
+            )
+
+        query = extract.call_args.kwargs["query"]
+        self.assertIn("updated_at >= 100", query)
+        self.assertIn("updated_at <= 200", query)
 
     def test_storage_failure_is_not_logged_as_successful_raw_batch(self):
         task = ingestion.IngestionTask(

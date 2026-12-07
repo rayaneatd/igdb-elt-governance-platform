@@ -312,7 +312,27 @@ def get_unconsumed_raw_batch_refs(
     Retrieves unconsumed raw batch file references using monotonic batch_id or watermark fallback.
     """
     endpoint_clean = endpoint.strip("/")
-    if full_load:
+    if end_watermark is not None:
+        base_query = """
+            SELECT batch_id, cursor_value, offset_value, created_at
+            FROM logs.batch_logs
+            WHERE table_name = %(table_name)s
+              AND layer = 'RAW'
+              AND status = 'SUCCESS'
+              AND cursor_value >= %(start_watermark)s
+              AND cursor_value <= %(end_watermark)s
+              AND batch_id > %(last_batch_id)s
+            ORDER BY batch_id ASC
+        """
+        params = {
+            "table_name": table_name,
+            "start_watermark": start_watermark,
+            "end_watermark": end_watermark,
+            "last_batch_id": last_batch_id,
+        }
+        if limit:
+            base_query += f" LIMIT {int(limit)}"
+    elif full_load:
         base_query = """
             SELECT batch_id, cursor_value, offset_value, created_at
             FROM logs.batch_logs
@@ -322,25 +342,7 @@ def get_unconsumed_raw_batch_refs(
             ORDER BY created_at DESC
             LIMIT 1;
         """
-        params: dict[str, Any] = {"table_name": table_name}
-    elif end_watermark is not None:
-        base_query = """
-            SELECT batch_id, cursor_value, offset_value, created_at
-            FROM logs.batch_logs
-            WHERE table_name = %(table_name)s
-              AND layer = 'RAW'
-              AND status = 'SUCCESS'
-              AND cursor_value > %(start_watermark)s
-              AND cursor_value <= %(end_watermark)s
-            ORDER BY batch_id ASC
-        """
-        params = {
-            "table_name": table_name,
-            "start_watermark": start_watermark,
-            "end_watermark": end_watermark
-        }
-        if limit:
-            base_query += f" LIMIT {int(limit)}"
+        params = {"table_name": table_name}
     else:
         base_query = """
             SELECT batch_id, cursor_value, offset_value, created_at
