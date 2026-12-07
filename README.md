@@ -25,7 +25,7 @@ uv run python -c "from azure.storage.blob import BlobServiceClient; from src.con
 uv run python main.py
 ```
 
-Start the dashboard in another terminal with `uv run python app/server.py`. It listens on `http://localhost:5000`; this debug-mode local server is not suitable for public exposure.
+Start the dashboard in another terminal with `uv run python app/server.py`. It listens on `http://localhost:5000` in development. For a Linux production runtime, use the WSGI server command documented in [docs/development.md](docs/development.md); production configuration rejects the sample credentials and secret key.
 
 ## Tests
 

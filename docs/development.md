@@ -14,7 +14,7 @@ From the repository root:
 Copy-Item example.env .env
 ```
 
-Set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` in `.env`. The example config selects `ENVIRONMENT=DEV`, points PostgreSQL at `localhost:5432`, and uses the Azurite development connection string. It also contains development dashboard credentials and a development Flask key: replace them with local-only values you control. Do not expose this debug-mode app or use the sample credentials outside a private local environment.
+Set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` in `.env`. The example config selects `ENVIRONMENT=DEV`, points PostgreSQL at `localhost:5432`, and uses the Azurite development connection string. It also contains placeholder dashboard credentials and a Flask key: replace them with local-only values you control. The local `.env` is ignored by Git; do not commit it or expose the debug-mode app.
 
 Start the services and install the locked Python dependencies:
 
@@ -43,7 +43,22 @@ In a second terminal, start the dashboard:
 uv run python app/server.py
 ```
 
-Open `http://localhost:5000`. The app currently runs with Flask debug mode and uses environment-driven username/password authentication. Its defaults and development-only configuration are not production security controls. Azure hosting and public deployment are not verified.
+Open `http://localhost:5000`. In `ENVIRONMENT=DEV`, the dashboard uses Flask debug mode and local development credentials. Do not expose it publicly with those values.
+
+## Run the dashboard with a production WSGI server
+
+The Flask app is available to WSGI servers as `app.server:app`. On a Linux host, install the locked dependencies and run Gunicorn:
+
+```sh
+uv sync --locked
+uv run gunicorn --bind "0.0.0.0:${PORT:-8000}" --access-logfile - --error-logfile - app.server:app
+```
+
+Set `ENVIRONMENT=PROD` and provide `FLASK_SECRET_KEY` (at least 32 characters), `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `VIEWER_USERNAME`, and `VIEWER_PASSWORD` through the host's environment or secret store. Production startup fails if the secret key is missing or short, either password is a development default or shorter than 12 characters, or either account is missing. Session cookies are marked `Secure`, `HttpOnly`, and `SameSite=Lax`; Flask debug mode is disabled. Application logs go to standard output. `/health` is a liveness endpoint and does not check the database.
+
+The application reads configuration from environment variables in every environment. `.env` is just a convenient local source loaded by `python-dotenv`; it is not the production secrets store. On Azure, keep the same variable names but provide secret values through the hosting configuration or Azure Key Vault integration rather than copying the local `.env` file.
+
+Gunicorn requires a Unix-like host; the existing `uv run python app/server.py` command remains the local development entry point. This prepares a portable Linux WSGI runtime but does not configure or verify an Azure deployment.
 
 ## Tests
 

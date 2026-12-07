@@ -13,6 +13,7 @@ load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 from flask import Flask, jsonify, render_template, request, session
 from src.database.auth import init_database_engine
 from app.backend.auth import authenticate_user, login_required, admin_required
+from app.backend.runtime_config import configure_web_app
 from app.backend.governance import (
     get_registered_tables,
     get_dashboard_stats,
@@ -39,9 +40,12 @@ from src.database.analytics import sync_table_indexes
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 
-# Configure access logs to server.log file
-log_file_path = os.path.join(BASE_DIR, "server.log")
-logging.basicConfig(filename=log_file_path, level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s")
+# Send application logs to the process output for local terminals and hosted runtimes.
+logging.basicConfig(
+    stream=sys.stdout,
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s: %(message)s",
+)
 werkzeug_logger = logging.getLogger("werkzeug")
 werkzeug_logger.setLevel(logging.ERROR)
 
@@ -51,7 +55,7 @@ app = Flask(
     static_folder=BASE_DIR,
     static_url_path="",
 )
-app.secret_key = os.environ.get("FLASK_SECRET_KEY", "aero_governance_secret_key_2026_igdb")
+configure_web_app(app, os.environ)
 
 # Connection pool to PostgreSQL
 db_pool = init_database_engine()
@@ -71,6 +75,11 @@ except Exception as _e:
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify({"status": "ok"})
 
 
 # ================================================================
@@ -325,5 +334,5 @@ def api_tables():
 
 if __name__ == "__main__":
     host = os.environ.get("FLASK_HOST", "0.0.0.0")
-    port = int(os.environ.get("FLASK_PORT", 5000))
-    app.run(host=host, port=port, debug=True)
+    port = int(os.environ.get("PORT", os.environ.get("FLASK_PORT", 5000)))
+    app.run(host=host, port=port, debug=app.debug)

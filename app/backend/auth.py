@@ -31,11 +31,16 @@ def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
 
     username_clean = username.strip()
 
-    admin_username = os.getenv("ADMIN_USERNAME", "admin").strip()
-    admin_password = os.getenv("ADMIN_PASSWORD", "admin123")
+    is_production = os.getenv("ENVIRONMENT", "").upper() in {"PROD", "PRODUCTION"}
+    default_username = "" if is_production else "admin"
+    default_password = "" if is_production else "admin123"
+    admin_username = os.getenv("ADMIN_USERNAME", default_username).strip()
+    admin_password = os.getenv("ADMIN_PASSWORD", default_password)
 
-    viewer_username = os.getenv("VIEWER_USERNAME", "visitor").strip()
-    viewer_password = os.getenv("VIEWER_PASSWORD", "visitor123")
+    default_username = "" if is_production else "visitor"
+    default_password = "" if is_production else "visitor123"
+    viewer_username = os.getenv("VIEWER_USERNAME", default_username).strip()
+    viewer_password = os.getenv("VIEWER_PASSWORD", default_password)
 
     # Check Admin credentials
     if secrets.compare_digest(username_clean.lower(), admin_username.lower()):
@@ -73,4 +78,3 @@ def admin_required(f):
             }), 403
         return f(*args, **kwargs)
     return decorated_function
-
