@@ -14,10 +14,10 @@ The pipeline records run and batch history in PostgreSQL. IGDB schema signatures
 
 - RAW API page attempts are recorded as `SUCCESS` only after a non-empty page is saved, `EMPTY` when IGDB returns no records, or `FAILED` on an error. Empty responses are not offered to the analytics consumer. A raw page is saved before the normal RAW checkpoint is advanced.
 - ANALYTICS advances its batch checkpoint after loading a batch, and records the consumer run as failed when batch processing raises an error.
-- RAW table-level errors are logged and alerted, but the current ingestion handler catches them before they reach the run-level handler. As a result, a RAW run can be marked completed even when a table failed. Run status should not yet be treated as proof that every configured table succeeded.
+- RAW table-level errors are logged and re-raised to the run-level handler, which marks the run as failed.
 - Targeted replays are supported, but multiple pending replay events for the same table are not yet guaranteed to be processed in FIFO order.
 
-These are the current code paths, not a claim of end-to-end exactly-once delivery. Retry behavior, crash recovery and duplicate-free replay still need dedicated failure-injection tests before making stronger guarantees.
+Unit tests inject storage, SQL-load and checkpoint failures using mocked external services. They verify retry flow and model idempotent upserts in memory, but do not yet prove recovery against live Azurite and PostgreSQL. This is not a claim of end-to-end exactly-once delivery.
 
 ## How it fits together
 
