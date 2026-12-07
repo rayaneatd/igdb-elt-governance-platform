@@ -4,7 +4,7 @@
 
 - Windows PowerShell, Python 3.13+, `uv`, and Docker with Docker Compose.
 - An IGDB application from the [Twitch Developer Console](https://dev.twitch.tv/console/apps).
-- A local PostgreSQL and Azurite instance; the repository's Compose file starts both.
+- A local PostgreSQL 18.7 and Azurite instance; the repository's Compose file starts both.
 
 ## Configure and start locally
 
@@ -66,6 +66,8 @@ finally {
 ```
 
 Do not point these integration tests at production. They are guarded in code to accept only a local DEV PostgreSQL target.
+
+GitHub Actions runs the public suite and the opt-in PostgreSQL recovery tests on pushes and pull requests, using PostgreSQL 18.7 and the locked dependencies from `uv.lock`.
 
 ## Adding or changing an IGDB entity
 

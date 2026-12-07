@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:latest
+    image: postgres:18.7-bookworm
     container_name: igdb-elt-postgres
     restart: unless-stopped
     environment:

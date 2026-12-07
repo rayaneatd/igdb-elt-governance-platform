@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ENVIRONMENT: DEV
+      DEV_POSTGRES_HOST: 127.0.0.1
+      DEV_POSTGRES_PORT: "5432"
+      DEV_POSTGRES_DB: igdb_elt
+      DEV_POSTGRES_USER: postgres
+      DEV_POSTGRES_PASSWORD: postgres
+    services:
+      postgres:
+        image: postgres:18.7-bookworm
+        env:
+          POSTGRES_DB: igdb_elt
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d igdb_elt"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Run public tests
+        run: uv run python -m unittest discover -s tests/public -v
+
+      - name: Run PostgreSQL integration tests
+        env:
+          RUN_POSTGRES_INTEGRATION_TESTS: "1"
+        run: uv run python -m unittest discover -s tests/public -p test_postgres_recovery.py -v

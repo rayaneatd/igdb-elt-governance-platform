@@ -35,7 +35,7 @@ Run the public suite:
 uv run python -m unittest discover -s tests/public -v
 ```
 
-The PostgreSQL recovery tests are opt-in and require a local DEV database with the project log schema applied. They create and clean up uniquely named test objects:
+The PostgreSQL recovery tests are opt-in and require a local DEV PostgreSQL database. They apply the operational schema and create and clean up uniquely named test objects:
 
 ```powershell
 $env:RUN_POSTGRES_INTEGRATION_TESTS = "1"
