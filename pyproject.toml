@@ -24,3 +24,8 @@ dependencies = [
 
 [tool.pyrefly]
 search_path = ["."]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.7",
+]
