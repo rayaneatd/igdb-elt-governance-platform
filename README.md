@@ -16,7 +16,7 @@ You need Python 3.13+, [uv](https://docs.astral.sh/uv/), Docker, and IGDB API cr
 Copy-Item example.env .env
 ```
 
-Add your Twitch credentials to `.env`. Then start the local services, install dependencies, and create the Azurite `data` container if this is a fresh local volume:
+Replace the Flask placeholder key and passwords in `.env`, then add your Twitch credentials. PostgreSQL and Azurite ports are bound to loopback for local access. Start the local services, install dependencies, and create the Azurite `data` container if this is a fresh local volume:
 
 ```powershell
 docker compose up -d
@@ -25,7 +25,7 @@ uv run python -c "from azure.storage.blob import BlobServiceClient; from src.con
 uv run python main.py
 ```
 
-Start the dashboard in another terminal with `uv run python app/server.py`. It listens on `http://localhost:5000` in development. For a Linux production runtime, use the WSGI server command documented in [docs/development.md](docs/development.md); production configuration rejects the sample credentials and secret key.
+Start the dashboard in another terminal with `uv run python app/server.py`. It listens on `http://localhost:5000` by default in development. The example configuration must be replaced with a unique Flask key and dashboard passwords before startup. For a Linux production runtime, use the WSGI server command documented in [docs/development.md](docs/development.md).
 
 ## Tests
 

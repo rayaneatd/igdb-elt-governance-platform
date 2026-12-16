@@ -2,7 +2,7 @@
 
 ## Scope
 
-The repository contains a local ELT pipeline and a Flask dashboard. The dashboard reads the PostgreSQL analytics and operational tables; it is started separately from the ELT pipeline. The current local stack uses PostgreSQL and Azurite through Docker Compose. Although the code has an ADLS Gen2 client path, Azure deployment has not been completed or verified.
+The repository contains a local ELT pipeline and a Flask dashboard. The dashboard reads the PostgreSQL analytics and operational tables; it is started separately from the ELT pipeline. The current local stack uses PostgreSQL and Azurite through Docker Compose, publishing their ports only on loopback. Although the code has an ADLS Gen2 client path, Azure deployment has not been completed or verified.
 
 ## Runtime flow
 

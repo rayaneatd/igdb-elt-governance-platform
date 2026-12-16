@@ -7,12 +7,21 @@ from app.backend.auth import authenticate_user
 from app.backend.runtime_config import configure_web_app
 from app.server import app as dashboard_app
 
+DEV_ENVIRONMENT = {
+    "ENVIRONMENT": "DEV",
+    "FLASK_SECRET_KEY": "test-only-secret-key-that-is-at-least-32-characters",
+    "ADMIN_USERNAME": "test-admin",
+    "ADMIN_PASSWORD": "test-only-admin-password",
+    "VIEWER_USERNAME": "test-viewer",
+    "VIEWER_PASSWORD": "test-only-viewer-password",
+}
+
 
 class TestWebRuntimeConfig(unittest.TestCase):
     def test_development_defaults_keep_debug_and_insecure_cookie_local(self):
         app = Flask(__name__)
 
-        configure_web_app(app, {"ENVIRONMENT": "DEV"})
+        configure_web_app(app, DEV_ENVIRONMENT)
 
         self.assertTrue(app.debug)
         self.assertFalse(app.config["SESSION_COOKIE_SECURE"])
@@ -24,6 +33,36 @@ class TestWebRuntimeConfig(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "FLASK_SECRET_KEY"):
             configure_web_app(app, {"ENVIRONMENT": "PROD"})
+
+    def test_development_requires_explicit_secret_and_credentials(self):
+        app = Flask(__name__)
+
+        with self.assertRaisesRegex(RuntimeError, "FLASK_SECRET_KEY"):
+            configure_web_app(app, {"ENVIRONMENT": "DEV"})
+
+    def test_development_rejects_example_placeholders(self):
+        app = Flask(__name__)
+        environment = {
+            **DEV_ENVIRONMENT,
+            "ADMIN_PASSWORD": "replace-with-a-unique-admin-password",
+        }
+
+        with self.assertRaisesRegex(RuntimeError, "ADMIN_PASSWORD"):
+            configure_web_app(app, environment)
+
+    def test_development_rejects_short_sample_passwords(self):
+        app = Flask(__name__)
+        environment = {**DEV_ENVIRONMENT, "ADMIN_PASSWORD": "admin123"}
+
+        with self.assertRaisesRegex(RuntimeError, "ADMIN_PASSWORD"):
+            configure_web_app(app, environment)
+
+    def test_development_rejects_non_loopback_bind(self):
+        app = Flask(__name__)
+        environment = {**DEV_ENVIRONMENT, "FLASK_HOST": "0.0.0.0"}
+
+        with self.assertRaisesRegex(RuntimeError, "must bind to loopback"):
+            configure_web_app(app, environment)
 
     def test_production_configuration_disables_debug_and_secures_session_cookie(self):
         app = Flask(__name__)
@@ -70,10 +109,8 @@ class TestWebRuntimeConfig(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "ADMIN_PASSWORD"):
             configure_web_app(app, environment)
 
-    def test_authentication_does_not_fall_back_to_sample_credentials_in_production(
-        self,
-    ):
-        with patch.dict("os.environ", {"ENVIRONMENT": "PROD"}, clear=True):
+    def test_authentication_does_not_fall_back_to_sample_credentials(self):
+        with patch.dict("os.environ", {"ENVIRONMENT": "DEV"}, clear=True):
             self.assertIsNone(authenticate_user("admin", "admin123"))
             self.assertIsNone(authenticate_user("visitor", "visitor123"))
 

@@ -14,6 +14,11 @@ jobs:
     timeout-minutes: 20
     env:
       ENVIRONMENT: DEV
+      FLASK_SECRET_KEY: ci-only-secret-key-not-used-outside-tests
+      ADMIN_USERNAME: ci-admin
+      ADMIN_PASSWORD: ci-only-admin-password
+      VIEWER_USERNAME: ci-viewer
+      VIEWER_PASSWORD: ci-only-viewer-password
       DEV_POSTGRES_HOST: 127.0.0.1
       DEV_POSTGRES_PORT: "5432"
       DEV_POSTGRES_DB: igdb_elt

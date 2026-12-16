@@ -2,59 +2,48 @@ from collections.abc import Mapping
 
 from flask import Flask
 
-_DEVELOPMENT_SECRET_KEY = "aero_governance_secret_key_2026_igdb"
-_DEVELOPMENT_CREDENTIALS = {
-    "ADMIN_USERNAME": "admin",
-    "ADMIN_PASSWORD": "admin123",
-    "VIEWER_USERNAME": "visitor",
-    "VIEWER_PASSWORD": "visitor123",
-}
+_CREDENTIAL_NAMES = (
+    "ADMIN_USERNAME",
+    "ADMIN_PASSWORD",
+    "VIEWER_USERNAME",
+    "VIEWER_PASSWORD",
+)
 
 
 def configure_web_app(app: Flask, environment: Mapping[str, str]) -> None:
     project_environment = environment.get("ENVIRONMENT", "").upper()
     is_production = project_environment in {"PROD", "PRODUCTION"}
+    host = environment.get("FLASK_HOST", "127.0.0.1").strip().lower()
     secret_key = environment.get("FLASK_SECRET_KEY", "")
 
-    if is_production:
-        if len(secret_key.strip()) < 32 or secret_key == _DEVELOPMENT_SECRET_KEY:
+    if project_environment == "DEV" and host not in {"127.0.0.1", "localhost", "::1"}:
+        raise RuntimeError(
+            "The DEV dashboard must bind to loopback; use ENVIRONMENT=PROD for network hosting."
+        )
+
+    if len(secret_key.strip()) < 32 or secret_key.strip().lower().startswith("replace-"):
+        raise RuntimeError(
+            "FLASK_SECRET_KEY must be configured with a unique value of at least 32 characters."
+        )
+
+    credentials = {name: environment.get(name, "").strip() for name in _CREDENTIAL_NAMES}
+    missing = [name for name, value in credentials.items() if not value]
+    if missing:
+        raise RuntimeError(
+            "Dashboard credentials must be configured: " + ", ".join(missing) + "."
+        )
+
+    for name in ("ADMIN_PASSWORD", "VIEWER_PASSWORD"):
+        password = credentials[name]
+        if len(password) < 12 or password.lower().startswith("replace-"):
             raise RuntimeError(
-                "Production requires a unique FLASK_SECRET_KEY of at least 32 characters."
+                f"{name} must be a unique value of at least 12 characters."
             )
 
-        credentials = {
-            name: environment.get(name, "")
-            for name in (
-                "ADMIN_USERNAME",
-                "ADMIN_PASSWORD",
-                "VIEWER_USERNAME",
-                "VIEWER_PASSWORD",
-            )
-        }
-        missing = [name for name, value in credentials.items() if not value.strip()]
-        if missing:
-            raise RuntimeError(
-                "Production requires configured dashboard credentials: "
-                + ", ".join(missing)
-                + "."
-            )
-
-        for name in ("ADMIN_PASSWORD", "VIEWER_PASSWORD"):
-            password = credentials[name]
-            if password == _DEVELOPMENT_CREDENTIALS[name] or len(password.strip()) < 12:
-                raise RuntimeError(
-                    f"Production {name} must not use a development default "
-                    "and must be at least 12 characters."
-                )
-
-        admin_username = credentials["ADMIN_USERNAME"].strip()
-        viewer_username = credentials["VIEWER_USERNAME"].strip()
-        if admin_username.casefold() == viewer_username.casefold():
-            raise RuntimeError(
-                "Production ADMIN_USERNAME and VIEWER_USERNAME must be different."
-            )
-    elif not secret_key:
-        secret_key = _DEVELOPMENT_SECRET_KEY
+    admin_username = credentials["ADMIN_USERNAME"]
+    viewer_username = credentials["VIEWER_USERNAME"]
+    if admin_username.casefold() == viewer_username.casefold():
+        raise RuntimeError("ADMIN_USERNAME and VIEWER_USERNAME must be different.")
 
     app.config.update(
         SECRET_KEY=secret_key,
