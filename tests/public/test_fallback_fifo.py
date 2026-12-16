@@ -1,13 +1,18 @@
-from contextlib import nullcontext
-from datetime import datetime, timezone
 import unittest
+from contextlib import nullcontext
+from datetime import UTC, datetime
 from unittest.mock import ANY, patch
 
 import polars as pl
 
-from src.database import analytics
-from src.database.types import AnalyticsTask, FallbackEvent, RawBatchRef, TableCheckpoint
 from src import handle_ingestion as ingestion
+from src.database import analytics
+from src.database.types import (
+    AnalyticsTask,
+    FallbackEvent,
+    RawBatchRef,
+    TableCheckpoint,
+)
 from src.igdb.models import CompanySchema
 
 
@@ -78,7 +83,7 @@ class TestFallbackFifo(unittest.TestCase):
                 path=f"IGDB/companies/{batch_id}.json",
                 cursor_value=100,
                 offset_value=offset,
-                created_at=datetime(2026, 12, 7, tzinfo=timezone.utc),
+                created_at=datetime(2026, 12, 7, tzinfo=UTC),
             )
             for batch_id, offset in ((501, 0), (502, 500))
         ]
@@ -106,19 +111,31 @@ class TestFallbackFifo(unittest.TestCase):
             patch.object(analytics, "start_ingestion_run"),
             patch.object(analytics, "complete_ingestion_run"),
             patch.object(analytics, "ensure_schema"),
-            patch.object(analytics, "_get_watermark_dict", return_value={CompanySchema: task}),
-            patch.object(analytics, "get_unconsumed_raw_batch_refs", side_effect=find_refs),
+            patch.object(
+                analytics, "_get_watermark_dict", return_value={CompanySchema: task}
+            ),
+            patch.object(
+                analytics, "get_unconsumed_raw_batch_refs", side_effect=find_refs
+            ),
             patch.object(
                 analytics,
                 "download_and_parse_batches",
-                return_value=pl.DataFrame({"id": [1], "name": ["Studio"], "updated_at": [150]}),
+                return_value=pl.DataFrame(
+                    {"id": [1], "name": ["Studio"], "updated_at": [150]}
+                ),
             ),
             patch.object(
                 analytics,
                 "load_table_dataframe_to_postgres",
-                side_effect=lambda **kwargs: loaded_batch_ids.append(kwargs["max_batch_id"]) or 1,
+                side_effect=lambda **kwargs: (
+                    loaded_batch_ids.append(kwargs["max_batch_id"]) or 1
+                ),
             ),
-            patch.object(analytics, "get_checkpoints", return_value={CompanySchema.__name__: checkpoint}),
+            patch.object(
+                analytics,
+                "get_checkpoints",
+                return_value={CompanySchema.__name__: checkpoint},
+            ),
             patch.object(analytics, "update_fallback_event_status") as update_status,
             patch.object(analytics, "log_to_discord"),
         ):

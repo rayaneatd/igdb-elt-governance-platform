@@ -4,10 +4,10 @@ Utility functions for logging messages to Discord.
 Include AlertLevel enum and log_to_discord function.
 """
 
-import requests
+import os
 from enum import Enum
 
-import os
+import requests
 from dotenv import load_dotenv
 
 load_dotenv()

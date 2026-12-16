@@ -1,30 +1,30 @@
-import msgspec
-
 from datetime import datetime
-from psycopg_pool import ConnectionPool
+from typing import Literal
+
+import msgspec
 from psycopg.rows import dict_row, namedtuple_row
-from typing import Literal, Any
+from psycopg_pool import ConnectionPool
+
+from src.utils.alerting import AlertLevel, log_to_discord
+from src.utils.types import ChangedColumns
 
 from .core import _execute
-from .types import DataQualityResult, TableCheckpoint, RawBatchRef
-from src.utils.types import ChangedColumns, TypeChange
-from src.utils.alerting import (
-    log_to_discord, AlertLevel
-)
+from .types import DataQualityResult, RawBatchRef, TableCheckpoint
 
 # ================================================================
 # INGESTION
 # ================================================================
 
+
 def start_ingestion_run(
-    pool: ConnectionPool, 
-    run_id: str, 
+    pool: ConnectionPool,
+    run_id: str,
     error_message: str | None = None,
-    layer: str | None = None
+    layer: str | None = None,
 ) -> None:
     """
     Logs the start of an orchestration run.
-    
+
     Args:
         pool: The database connection pool.
         run_id: The run ID.
@@ -36,17 +36,20 @@ def start_ingestion_run(
         VALUES (%(run_id)s, CURRENT_TIMESTAMP, 'RUNNING', %(error_message)s, %(layer)s)
         ON CONFLICT (run_id) DO NOTHING;
     """
-    _execute(pool, query, {"run_id": run_id, "error_message": error_message, "layer": layer})
+    _execute(
+        pool, query, {"run_id": run_id, "error_message": error_message, "layer": layer}
+    )
+
 
 def complete_ingestion_run(
-    pool: ConnectionPool, 
-    run_id: str, 
-    status: Literal["COMPLETED", "FAILED"], 
-    error_message: str | None = None
+    pool: ConnectionPool,
+    run_id: str,
+    status: Literal["COMPLETED", "FAILED"],
+    error_message: str | None = None,
 ) -> None:
     """
     Logs the completion or failure of an orchestration run.
-    
+
     Args:
         pool: The database connection pool.
         run_id: The run ID.
@@ -60,15 +63,16 @@ def complete_ingestion_run(
             error_message = %(error_message)s
         WHERE run_id = %(run_id)s;
     """
-    _execute(pool, query, {
-        "run_id": run_id,
-        "status": status,
-        "error_message": error_message
-    })
+    _execute(
+        pool,
+        query,
+        {"run_id": run_id, "status": status, "error_message": error_message},
+    )
+
 
 def cleanup_orphan_runs(
-    pool: ConnectionPool, 
-    reason: str = "Interrupted unexpectedly (orphan run recovered at startup)"
+    pool: ConnectionPool,
+    reason: str = "Interrupted unexpectedly (orphan run recovered at startup)",
 ) -> int:
     """
     Detects and transitions any dangling 'RUNNING' runs into 'FAILED'.
@@ -82,10 +86,9 @@ def cleanup_orphan_runs(
             error_message = %(reason)s
         WHERE status = 'RUNNING';
     """
-    with pool.connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(query, {"reason": reason})
-            return cur.rowcount
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute(query, {"reason": reason})
+        return cur.rowcount
 
 
 def log_batch(
@@ -100,7 +103,7 @@ def log_batch(
     duration_ms: int,
     query_sent: str,
     created_at: datetime,
-    error_message: str | None = None
+    error_message: str | None = None,
 ) -> None:
     """Logs an individual batch execution details."""
     query = """
@@ -114,19 +117,23 @@ def log_batch(
             %(error_message)s, %(created_at)s
         );
     """
-    _execute(pool, query, {
-        "run_id": run_id,
-        "table_name": table_name,
-        "layer": layer,
-        "status": status,
-        "cursor_value": cursor_value,
-        "offset_value": offset_value,
-        "records_count": records_count,
-        "duration_ms": duration_ms,
-        "query_sent": query_sent,
-        "error_message": error_message,
-        "created_at": created_at
-    })
+    _execute(
+        pool,
+        query,
+        {
+            "run_id": run_id,
+            "table_name": table_name,
+            "layer": layer,
+            "status": status,
+            "cursor_value": cursor_value,
+            "offset_value": offset_value,
+            "records_count": records_count,
+            "duration_ms": duration_ms,
+            "query_sent": query_sent,
+            "error_message": error_message,
+            "created_at": created_at,
+        },
+    )
 
 
 def log_data_quality_results(
@@ -161,15 +168,14 @@ def log_data_quality_results(
         )
         for result in results
     ]
-    with pool.connection() as conn:
-        with conn.transaction():
-            with conn.cursor() as cur:
-                cur.executemany(query, values)
+    with pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+        cur.executemany(query, values)
 
 
 # ================================================================
 # SCHEMA
 # ================================================================
+
 
 def log_schema_change(
     pool: ConnectionPool,
@@ -179,7 +185,7 @@ def log_schema_change(
     changed_columns: ChangedColumns,
     run_id: str,
     status: str = "NEW_COLUMN",
-    action_taken: str | None = None
+    action_taken: str | None = None,
 ) -> None:
     """Logs schema changes or drifts found during parsing."""
     query = """
@@ -187,19 +193,22 @@ def log_schema_change(
         VALUES (%(table_name)s, %(schema_hash)s, %(columns_snapshot)s, %(changed_columns)s, %(run_id)s, %(status)s, %(action_taken)s)
         ON CONFLICT DO NOTHING;
     """
-    _execute(pool, query, {
-        "table_name": table_name,
-        "schema_hash": schema_hash,
-        "columns_snapshot": msgspec.json.encode(columns_snapshot).decode("utf-8"),
-        "changed_columns": msgspec.json.encode(changed_columns).decode("utf-8"),
-        "run_id": run_id,
-        "status": status,
-        "action_taken": action_taken
-    })
+    _execute(
+        pool,
+        query,
+        {
+            "table_name": table_name,
+            "schema_hash": schema_hash,
+            "columns_snapshot": msgspec.json.encode(columns_snapshot).decode("utf-8"),
+            "changed_columns": msgspec.json.encode(changed_columns).decode("utf-8"),
+            "run_id": run_id,
+            "status": status,
+            "action_taken": action_taken,
+        },
+    )
 
-def get_recent_schema_hash(pool: ConnectionPool, 
-                           table_name: str
-) -> str | None:
+
+def get_recent_schema_hash(pool: ConnectionPool, table_name: str) -> str | None:
     """Retrieves the most recent schema hash for a table."""
     query = """
         SELECT schema_hash
@@ -208,26 +217,25 @@ def get_recent_schema_hash(pool: ConnectionPool,
         ORDER BY detected_at DESC
         LIMIT 1;
     """
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=namedtuple_row) as cur:
-            cur.execute(query, {"table_name": table_name})
-            row = cur.fetchone()
-            if row:
-                return row.schema_hash # pyrefly: ignore
-            return None
+    with pool.connection() as conn, conn.cursor(row_factory=namedtuple_row) as cur:
+        cur.execute(query, {"table_name": table_name})
+        row = cur.fetchone()
+        if row:
+            return row.schema_hash  # pyrefly: ignore
+        return None
+
 
 def get_recent_columns_snapshot(
-    pool: ConnectionPool,
-    table_name: str
+    pool: ConnectionPool, table_name: str
 ) -> dict[str, str]:
     """
     Retrieves the most recent columns snapshot for a table.
-    
+
     Args:
         pool: The database connection pool.
         table_name: The name of the table.
     """
-    
+
     query = """
         SELECT columns_snapshot
         FROM logs.schema_history
@@ -236,38 +244,37 @@ def get_recent_columns_snapshot(
         LIMIT 1;
     """
 
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=namedtuple_row) as cur:
-            cur.execute(query, {"table_name": table_name})
-            row = cur.fetchone()
-            if not row or not row.columns_snapshot: # pyrefly: ignore
-                return {}
+    with pool.connection() as conn, conn.cursor(row_factory=namedtuple_row) as cur:
+        cur.execute(query, {"table_name": table_name})
+        row = cur.fetchone()
+        if not row or not row.columns_snapshot:  # pyrefly: ignore
+            return {}
 
-            raw = row.columns_snapshot
-            if isinstance(raw, dict):
-                return raw
-            
-            try:
-                return msgspec.json.decode(raw, type=dict[str, str]) # pyrefly: ignore
-            except Exception:
-                log_to_discord(
-                    f"Failed to decode columns snapshot for table {table_name}",
-                    AlertLevel.WARNING
-                )
-                return {}
-    
+        raw = row.columns_snapshot
+        if isinstance(raw, dict):
+            return raw
+
+        try:
+            return msgspec.json.decode(raw, type=dict[str, str])  # pyrefly: ignore
+        except Exception:
+            log_to_discord(
+                f"Failed to decode columns snapshot for table {table_name}",
+                AlertLevel.WARNING,
+            )
+            return {}
+
 
 # ================================================================
 # CHECKPOINTS
 # ================================================================
 
+
 def get_checkpoints(
-    pool: ConnectionPool, 
-    layer: Literal["RAW", "ANALYTICS"] = "RAW"
+    pool: ConnectionPool, layer: Literal["RAW", "ANALYTICS"] = "RAW"
 ) -> dict[str, TableCheckpoint]:
     """
     Retrieves all table checkpoints from Postgres.
-    
+
     Args:
         pool: The database connection pool.
         layer: The pipeline layer ('RAW' or 'ANALYTICS').
@@ -277,11 +284,11 @@ def get_checkpoints(
         FROM logs.ingestion_checkpoints
         WHERE layer = %(layer)s;
     """
-    
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, {"layer": layer})
-            return {row["table_name"]: TableCheckpoint(**row) for row in cur.fetchall()}
+
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(query, {"layer": layer})
+        return {row["table_name"]: TableCheckpoint(**row) for row in cur.fetchall()}
+
 
 def upsert_checkpoint(
     pool: ConnectionPool,
@@ -292,11 +299,11 @@ def upsert_checkpoint(
     offset_val: int,
     run_id: str | None,
     is_override_active: bool = False,
-    last_batch_id: int = 0
+    last_batch_id: int = 0,
 ) -> None:
     """
     Upserts checkpoint status for a table.
-    
+
     Args:
         pool: The database connection pool.
         table_name: The table name.
@@ -325,16 +332,21 @@ def upsert_checkpoint(
             is_override_active = EXCLUDED.is_override_active,
             updated_at = CURRENT_TIMESTAMP;
     """
-    _execute(pool, query, {
-        "table_name": table_name,
-        "current_watermark": current_watermark,
-        "last_id": last_id,
-        "last_batch_id": last_batch_id,
-        "layer": layer,
-        "offset_val": offset_val,
-        "run_id": run_id,
-        "is_override_active": is_override_active
-    })
+    _execute(
+        pool,
+        query,
+        {
+            "table_name": table_name,
+            "current_watermark": current_watermark,
+            "last_id": last_id,
+            "last_batch_id": last_batch_id,
+            "layer": layer,
+            "offset_val": offset_val,
+            "run_id": run_id,
+            "is_override_active": is_override_active,
+        },
+    )
+
 
 def get_unconsumed_raw_batch_refs(
     pool: ConnectionPool,
@@ -395,25 +407,25 @@ def get_unconsumed_raw_batch_refs(
         if limit:
             base_query += f" LIMIT {int(limit)}"
 
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=namedtuple_row) as cur:
-            cur.execute(base_query, params) # pyrefly: ignore
-            rows = cur.fetchall()
+    with pool.connection() as conn, conn.cursor(row_factory=namedtuple_row) as cur:
+        cur.execute(base_query, params)  # pyrefly: ignore
+        rows = cur.fetchall()
 
     return [
         RawBatchRef(
-            batch_id=r.batch_id, # pyrefly: ignore
+            batch_id=r.batch_id,  # pyrefly: ignore
             path=(
-                f"IGDB/{endpoint_clean}/year={r.created_at.year}/" # pyrefly: ignore
+                f"IGDB/{endpoint_clean}/year={r.created_at.year}/"  # pyrefly: ignore
                 f"month={r.created_at.month:02d}/day={r.created_at.day:02d}/"
                 f"{r.cursor_value}_{r.offset_value}.json"
             ),
-            cursor_value=r.cursor_value, # pyrefly: ignore
-            offset_value=r.offset_value, # pyrefly: ignore
-            created_at=r.created_at # pyrefly: ignore
+            cursor_value=r.cursor_value,  # pyrefly: ignore
+            offset_value=r.offset_value,  # pyrefly: ignore
+            created_at=r.created_at,  # pyrefly: ignore
         )
         for r in rows
     ]
+
 
 def get_unconsumed_raw_batches(
     pool: ConnectionPool,
@@ -430,6 +442,6 @@ def get_unconsumed_raw_batches(
         last_batch_id=0,
         start_watermark=start_watermark,
         end_watermark=end_watermark,
-        full_load=full_load
+        full_load=full_load,
     )
     return [r.path for r in refs]

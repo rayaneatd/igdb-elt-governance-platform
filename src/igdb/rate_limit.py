@@ -1,19 +1,22 @@
-from time import monotonic, sleep
 import threading
+from time import monotonic, sleep
+
 
 # this allows us to control the rate of requests to the IGDB API
 # IGDB API has a rate limit of 4 requests per second
 class TokenBucket:
     def __init__(self, capacity: int, fill_rate: float):
         """Initialize the token bucket.
-        
+
         Args:
             capacity (int): The maximum number of tokens the bucket can hold.
             fill_rate (float): The rate at which tokens are added to the bucket per second.
         """
         self.capacity = capacity
         self.fill_rate = fill_rate
-        self.tokens: float = float(capacity)  # float: refill() assigns fractional token counts
+        self.tokens: float = float(
+            capacity
+        )  # float: refill() assigns fractional token counts
         self.last_refill = monotonic()
         self.lock = threading.Lock()
 
@@ -26,7 +29,7 @@ class TokenBucket:
 
     def acquire(self, amount: int = 1) -> None:
         """Acquire tokens from the bucket, blocking if necessary.
-        
+
         Args:
             amount (int): The number of tokens to acquire.
         """

@@ -1,23 +1,27 @@
-from azure.storage.filedatalake import DataLakeServiceClient
-from azure.storage.blob import BlobServiceClient
-from azure.core.exceptions import ResourceNotFoundError
-from src.utils.alerting import log_to_discord, AlertLevel
-
 from enum import Enum
 
-    # Enum classes
+from azure.core.exceptions import ResourceNotFoundError
+from azure.storage.blob import BlobServiceClient
+
+from src.utils.alerting import AlertLevel, log_to_discord
+
+
+# Enum classes
 class Containers(Enum):
-    Data    = "data"
+    Data = "data"
 
 
 # ================================================================
 # Datalake interaction functions
 # ================================================================
 
+
 def _get_container_name(container) -> str:
     return container.value if isinstance(container, Enum) else container
 
     # function to write into the raw layer
+
+
 def write_into_raw(service_client, container, value, data: bytes):
     """
     Write data into either the raw or analytics layer.
@@ -44,6 +48,8 @@ def write_into_raw(service_client, container, value, data: bytes):
         raise
 
     # function to read from the raw layer
+
+
 def read_from_raw(service_client, container, value):
     """
     Read data from either the raw or analytics layer.
@@ -65,7 +71,10 @@ def read_from_raw(service_client, container, value):
             return file_client.download_file().readall()
     except ResourceNotFoundError:
         # File does not exist yet on first run
-        log_to_discord(f"File {value} not found in container {container_name}", level=AlertLevel.WARNING)
+        log_to_discord(
+            f"File {value} not found in container {container_name}",
+            level=AlertLevel.WARNING,
+        )
         return None
     except Exception as err:
         log_to_discord(str(err), level=AlertLevel.ERROR)

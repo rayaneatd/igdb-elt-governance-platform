@@ -1,8 +1,9 @@
-import time
 import threading
+import time
 from typing import Any
-from psycopg_pool import ConnectionPool
+
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 # Simple thread-safe in-memory TTL cache for heavy analytical aggregations
 _CACHE_STORE: dict[str, tuple[float, Any]] = {}
@@ -46,7 +47,9 @@ def clear_analytics_cache() -> None:
         _CACHE_STORE.clear()
 
 
-def get_market_kpis(pool: ConnectionPool, force_refresh: bool = False) -> dict[str, Any]:
+def get_market_kpis(
+    pool: ConnectionPool, force_refresh: bool = False
+) -> dict[str, Any]:
     """
     Retrieves high-level business intelligence KPIs across games, genres, and platforms.
     Cached for fast response.
@@ -82,12 +85,18 @@ def get_market_kpis(pool: ConnectionPool, force_refresh: bool = False) -> dict[s
                 """)
                 row = cur.fetchone()
                 if row:
-                    default_result.update({
-                        "total_games": int(row.get("total_games") or 0),
-                        "rated_games": int(row.get("rated_games") or 0),
-                        "avg_user_rating": float(row["avg_user_rating"]) if row.get("avg_user_rating") is not None else None,
-                        "avg_critic_rating": float(row["avg_critic_rating"]) if row.get("avg_critic_rating") is not None else None,
-                    })
+                    default_result.update(
+                        {
+                            "total_games": int(row.get("total_games") or 0),
+                            "rated_games": int(row.get("rated_games") or 0),
+                            "avg_user_rating": float(row["avg_user_rating"])
+                            if row.get("avg_user_rating") is not None
+                            else None,
+                            "avg_critic_rating": float(row["avg_critic_rating"])
+                            if row.get("avg_critic_rating") is not None
+                            else None,
+                        }
+                    )
 
                 # 2. Total genres and platforms
                 cur.execute("SELECT COUNT(*) AS cnt FROM public.genres;")
@@ -115,11 +124,13 @@ def get_market_kpis(pool: ConnectionPool, force_refresh: bool = False) -> dict[s
 
         _set_cached(cache_key, default_result)
         return default_result
-    except Exception as e:
+    except Exception:
         return default_result
 
 
-def get_genres_distribution(pool: ConnectionPool, limit: int = 10, force_refresh: bool = False) -> list[dict[str, Any]]:
+def get_genres_distribution(
+    pool: ConnectionPool, limit: int = 10, force_refresh: bool = False
+) -> list[dict[str, Any]]:
     """
     Returns the distribution of games by genre.
     """
@@ -149,7 +160,9 @@ def get_genres_distribution(pool: ConnectionPool, limit: int = 10, force_refresh
         return []
 
 
-def get_platforms_distribution(pool: ConnectionPool, limit: int = 10, force_refresh: bool = False) -> list[dict[str, Any]]:
+def get_platforms_distribution(
+    pool: ConnectionPool, limit: int = 10, force_refresh: bool = False
+) -> list[dict[str, Any]]:
     """
     Returns the top platforms by game volume.
     """
@@ -179,7 +192,9 @@ def get_platforms_distribution(pool: ConnectionPool, limit: int = 10, force_refr
         return []
 
 
-def get_releases_timeline(pool: ConnectionPool, force_refresh: bool = False) -> list[dict[str, Any]]:
+def get_releases_timeline(
+    pool: ConnectionPool, force_refresh: bool = False
+) -> list[dict[str, Any]]:
     """
     Returns the historical trajectory of game releases per year from 1990 to 2026.
     """
@@ -209,7 +224,9 @@ def get_releases_timeline(pool: ConnectionPool, force_refresh: bool = False) -> 
         return []
 
 
-def get_top_rated_games(pool: ConnectionPool, limit: int = 10, min_ratings: int = 30) -> list[dict[str, Any]]:
+def get_top_rated_games(
+    pool: ConnectionPool, limit: int = 10, min_ratings: int = 30
+) -> list[dict[str, Any]]:
     """
     Returns critically acclaimed games with a significant review sample size.
     """
@@ -277,7 +294,7 @@ def search_games_explorer(
     genre_id: int | None = None,
     sort_by: str = "rating",
     limit: int = 25,
-    offset: int = 0
+    offset: int = 0,
 ) -> dict[str, Any]:
     """
     Provides interactive exploration and filtering of indexed games.
@@ -343,14 +360,18 @@ def search_games_explorer(
                 for r in raw_rows:
                     g_ids = r.get("genres") or []
                     p_ids = r.get("platforms") or []
-                    r["genre_names"] = [genres_map[gid] for gid in g_ids if gid in genres_map]
-                    r["platform_names"] = [platforms_map[pid] for pid in p_ids if pid in platforms_map]
+                    r["genre_names"] = [
+                        genres_map[gid] for gid in g_ids if gid in genres_map
+                    ]
+                    r["platform_names"] = [
+                        platforms_map[pid] for pid in p_ids if pid in platforms_map
+                    ]
 
                 return {
                     "total": total_count,
                     "limit": limit,
                     "offset": offset,
-                    "items": raw_rows
+                    "items": raw_rows,
                 }
     except Exception:
         return {"total": 0, "limit": limit, "offset": offset, "items": []}

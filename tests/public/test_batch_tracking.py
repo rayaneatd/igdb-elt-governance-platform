@@ -1,13 +1,12 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
-from src.database.types import RawBatchRef, TableCheckpoint, AnalyticsTask
 from src.database.logs import get_unconsumed_raw_batch_refs
+from src.database.types import AnalyticsTask, RawBatchRef, TableCheckpoint
 
 
 class TestBatchTracking(unittest.TestCase):
-
     def test_types_support_last_batch_id(self):
         ckpt = TableCheckpoint(
             table_name="games",
@@ -16,7 +15,7 @@ class TestBatchTracking(unittest.TestCase):
             last_id=1234,
             offset_val=0,
             is_override_active=False,
-            last_batch_id=42
+            last_batch_id=42,
         )
         self.assertEqual(ckpt.last_batch_id, 42)
 
@@ -25,18 +24,18 @@ class TestBatchTracking(unittest.TestCase):
             end_watermark=None,
             is_fallback=False,
             event_id=None,
-            last_batch_id=100
+            last_batch_id=100,
         )
         self.assertEqual(task.last_batch_id, 100)
 
     def test_raw_batch_ref_construction(self):
-        now = datetime(2026, 9, 8, 20, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 9, 8, 20, 0, 0, tzinfo=UTC)
         ref = RawBatchRef(
             batch_id=55,
             path="IGDB/games/year=2026/month=09/day=08/1700000000_500.json",
             cursor_value=1700000000,
             offset_value=500,
-            created_at=now
+            created_at=now,
         )
         self.assertEqual(ref.batch_id, 55)
         self.assertEqual(ref.offset_value, 500)
@@ -54,7 +53,7 @@ class TestBatchTracking(unittest.TestCase):
         row_item.batch_id = 12
         row_item.cursor_value = 1700000000
         row_item.offset_value = 0
-        row_item.created_at = datetime(2026, 9, 8, tzinfo=timezone.utc)
+        row_item.created_at = datetime(2026, 9, 8, tzinfo=UTC)
 
         mock_cur.fetchall.return_value = [row_item]
 
@@ -63,7 +62,7 @@ class TestBatchTracking(unittest.TestCase):
             table_name="GameSchema",
             endpoint="/games",
             last_batch_id=10,
-            limit=5
+            limit=5,
         )
 
         self.assertEqual(len(refs), 1)

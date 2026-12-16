@@ -41,10 +41,7 @@ def configure_web_app(app: Flask, environment: Mapping[str, str]) -> None:
 
         for name in ("ADMIN_PASSWORD", "VIEWER_PASSWORD"):
             password = credentials[name]
-            if (
-                password == _DEVELOPMENT_CREDENTIALS[name]
-                or len(password.strip()) < 12
-            ):
+            if password == _DEVELOPMENT_CREDENTIALS[name] or len(password.strip()) < 12:
                 raise RuntimeError(
                     f"Production {name} must not use a development default "
                     "and must be at least 12 characters."

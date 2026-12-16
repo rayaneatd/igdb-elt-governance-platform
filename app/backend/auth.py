@@ -2,6 +2,7 @@ import os
 import secrets
 from functools import wraps
 from typing import Any
+
 from flask import jsonify, session
 from werkzeug.security import check_password_hash
 
@@ -57,24 +58,28 @@ def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
 
 def login_required(f):
     """Decorator ensuring that the client has an active authenticated session."""
+
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if not session.get("user"):
             return jsonify({"error": "Unauthorized: Please log in."}), 401
         return f(*args, **kwargs)
+
     return decorated_function
 
 
 def admin_required(f):
     """Decorator ensuring that the authenticated user possesses the ADMIN role."""
+
     @wraps(f)
     def decorated_function(*args, **kwargs):
         user = session.get("user")
         if not user:
             return jsonify({"error": "Unauthorized: Please log in."}), 401
         if user.get("role") != "ADMIN":
-            return jsonify({
-                "error": "Access denied: This operation requires ADMIN privileges."
-            }), 403
+            return jsonify(
+                {"error": "Access denied: This operation requires ADMIN privileges."}
+            ), 403
         return f(*args, **kwargs)
+
     return decorated_function

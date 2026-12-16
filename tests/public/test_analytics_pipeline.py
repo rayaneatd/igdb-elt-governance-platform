@@ -1,8 +1,10 @@
 import unittest
+
 import polars as pl
+
 from src.database.analytics import (
-    enforce_schema_and_types,
     deduplicate_records,
+    enforce_schema_and_types,
     extract_m2m_relationships,
     run_dq_checks,
 )
@@ -10,17 +12,18 @@ from src.igdb.models import GameSchema, GenreSchema
 
 
 class TestAnalyticsPipeline(unittest.TestCase):
-
     def test_enforce_schema_fills_missing_declared_fields(self):
         """
         Ensures missing optional schema fields in raw JSON are populated with nulls
         to match the target Postgres schema definition.
         """
-        raw_df = pl.DataFrame({
-            "id": [101, 102],
-            "name": ["Elden Ring", "Cyberpunk 2077"],
-            "updated_at": [1700000000, 1700000010]
-        })
+        raw_df = pl.DataFrame(
+            {
+                "id": [101, 102],
+                "name": ["Elden Ring", "Cyberpunk 2077"],
+                "updated_at": [1700000000, 1700000010],
+            }
+        )
 
         enforced_df = enforce_schema_and_types(GameSchema, raw_df)
 
@@ -38,11 +41,13 @@ class TestAnalyticsPipeline(unittest.TestCase):
         Ensures unmapped or legacy fields present in raw data blobs are dropped
         before entering the analytics layer.
         """
-        raw_df = pl.DataFrame({
-            "id": [201],
-            "name": ["Hades"],
-            "unexpected_deprecated_field": ["legacy_val"]
-        })
+        raw_df = pl.DataFrame(
+            {
+                "id": [201],
+                "name": ["Hades"],
+                "unexpected_deprecated_field": ["legacy_val"],
+            }
+        )
 
         enforced_df = enforce_schema_and_types(GameSchema, raw_df)
 
@@ -54,11 +59,13 @@ class TestAnalyticsPipeline(unittest.TestCase):
         Validates deterministic deduplication on primary key ('id') keeping the most recent record
         based on 'updated_at' timestamp.
         """
-        raw_df = pl.DataFrame({
-            "id": [1, 1, 2],
-            "name": ["Game V1", "Game V2 Updated", "Unique Game"],
-            "updated_at": [1000, 2000, 1500]
-        })
+        raw_df = pl.DataFrame(
+            {
+                "id": [1, 1, 2],
+                "name": ["Game V1", "Game V2 Updated", "Unique Game"],
+                "updated_at": [1000, 2000, 1500],
+            }
+        )
 
         deduped_df = deduplicate_records(raw_df)
 
@@ -71,31 +78,34 @@ class TestAnalyticsPipeline(unittest.TestCase):
         Tests extraction and explosion of array/list relationship attributes (e.g., genres, platforms)
         into separate junction table DataFrames for non-SCD2 models.
         """
-        df = pl.DataFrame({
-            "id": [1001],
-            "name": ["Action RPG"],
-            "slug": ["action-rpg"]
-        })
+        df = pl.DataFrame(
+            {"id": [1001], "name": ["Action RPG"], "slug": ["action-rpg"]}
+        )
 
         # GenreSchema has _conserve_history=False
         m2m_dict = extract_m2m_relationships(GenreSchema, df)
         self.assertEqual(m2m_dict, {})
 
     def test_run_dq_checks_reports_blocking_invalid_values(self):
-        invalid_df = pl.DataFrame({
-            "id": [10, None, 12],
-            "updated_at": pl.Series(
-                "updated_at",
-                [100, 200, "invalid"],
-                dtype=pl.String,
-                strict=False,
-            ),
-        })
+        invalid_df = pl.DataFrame(
+            {
+                "id": [10, None, 12],
+                "updated_at": pl.Series(
+                    "updated_at",
+                    [100, 200, "invalid"],
+                    dtype=pl.String,
+                    strict=False,
+                ),
+            }
+        )
 
         results = run_dq_checks(invalid_df)
 
         self.assertEqual(
-            [(result.check_name, result.status, result.affected_rows) for result in results],
+            [
+                (result.check_name, result.status, result.affected_rows)
+                for result in results
+            ],
             [
                 ("id_not_null", "FAILED", 1),
                 ("updated_at_unix_seconds", "FAILED", 1),
@@ -104,14 +114,18 @@ class TestAnalyticsPipeline(unittest.TestCase):
         )
 
     def test_run_dq_checks_warns_about_duplicates_that_will_be_deduplicated(self):
-        df = pl.DataFrame({
-            "id": [10, 10, 12],
-            "updated_at": [100, 200, 150],
-        })
+        df = pl.DataFrame(
+            {
+                "id": [10, 10, 12],
+                "updated_at": [100, 200, 150],
+            }
+        )
 
         results = run_dq_checks(df)
 
-        duplicate_check = next(result for result in results if result.check_name == "duplicate_ids")
+        duplicate_check = next(
+            result for result in results if result.check_name == "duplicate_ids"
+        )
         self.assertEqual(duplicate_check.status, "WARNING")
         self.assertEqual(duplicate_check.affected_rows, 1)
 

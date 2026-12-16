@@ -1,54 +1,50 @@
 # 1. native
 import io
 import threading
-import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Literal
 
+import patito as pt
+
 # 2. third party
 import polars as pl
-import patito as pt
 from azure.storage.blob import BlobServiceClient
 from azure.storage.filedatalake import DataLakeServiceClient
-from psycopg_pool import ConnectionPool 
+from psycopg_pool import ConnectionPool
+
+from src.database.core import (
+    DatabaseSchema,
+    _validate_identifier,
+    execute_sql_from_string,
+    update_into_db,
+)
+from src.database.fallback import (
+    fallback_queue_lock,
+    get_pending_fallback_events,
+    prepare_fallback_queue,
+    update_fallback_event_status,
+    upsert_fallback_checkpoint,
+)
+from src.database.logs import (
+    complete_ingestion_run,
+    get_checkpoints,
+    get_unconsumed_raw_batch_refs,
+    get_unconsumed_raw_batches,
+    log_data_quality_results,
+    start_ingestion_run,
+    upsert_checkpoint,
+)
+from src.datalake.functions import Containers, read_from_raw
 
 # 3. local
 from src.igdb.models import BaseIGDBSchema
-from src.database.core import (
-    DatabaseSchema, 
-    _validate_identifier,
-    execute_sql_from_string, 
-    update_into_db
-)
-from src.datalake.functions import (
-    Containers,
-    read_from_raw 
-)
-from .types import AnalyticsTask, DataQualityResult, RawBatchRef
-from src.database.logs import (
-    get_checkpoints, 
-    upsert_checkpoint, 
-    get_unconsumed_raw_batches,
-    get_unconsumed_raw_batch_refs,
-    log_data_quality_results,
-    start_ingestion_run,
-    complete_ingestion_run
-)
-from src.database.fallback import (
-    get_pending_fallback_events, 
-    fallback_queue_lock,
-    prepare_fallback_queue,
-    update_fallback_event_status, 
-    upsert_fallback_checkpoint
-)
-from src.utils.alerting import (
-    AlertLevel, 
-    log_to_discord
-)
+from src.utils.alerting import AlertLevel, log_to_discord
 from src.utils.types import _LIST_RE
+
+from .types import AnalyticsTask, DataQualityResult
 
 
 def _get_watermark_dict(db_pool: ConnectionPool) -> dict[type, AnalyticsTask]:
@@ -58,8 +54,8 @@ def _get_watermark_dict(db_pool: ConnectionPool) -> dict[type, AnalyticsTask]:
     Pure read-only query without side effects.
     """
     defined_classes = BaseIGDBSchema.__subclasses__()
-    pending_events = get_pending_fallback_events(db_pool, layer='ANALYTICS')
-    checkpoints = get_checkpoints(db_pool, layer='ANALYTICS')
+    pending_events = get_pending_fallback_events(db_pool, layer="ANALYTICS")
+    checkpoints = get_checkpoints(db_pool, layer="ANALYTICS")
 
     # Index pending fallback events by table_name for O(1) lookup
     fallback_map = {}
@@ -70,7 +66,7 @@ def _get_watermark_dict(db_pool: ConnectionPool) -> dict[type, AnalyticsTask]:
 
     for cls in defined_classes:
         name = cls.__name__
-        
+
         # 1. Table has a PENDING fallback event
         if name in fallback_map:
             event = fallback_map[name]
@@ -79,18 +75,22 @@ def _get_watermark_dict(db_pool: ConnectionPool) -> dict[type, AnalyticsTask]:
                 end_watermark=event.end_watermark,
                 is_fallback=True,
                 event_id=event.event_id,
-                last_batch_id=0
+                last_batch_id=0,
             )
         # 2. Standard continuous incremental checkpoint
         else:
             ckpt = checkpoints.get(name)
-            current_ts = ckpt.current_watermark if (ckpt and ckpt.current_watermark > 0) else cls._starting_point
+            current_ts = (
+                ckpt.current_watermark
+                if (ckpt and ckpt.current_watermark > 0)
+                else cls._starting_point
+            )
             resolved[cls] = AnalyticsTask(
                 start_watermark=current_ts,
                 end_watermark=None,
                 is_fallback=False,
                 event_id=None,
-                last_batch_id=ckpt.last_batch_id if ckpt else 0
+                last_batch_id=ckpt.last_batch_id if ckpt else 0,
             )
 
     return resolved
@@ -105,12 +105,12 @@ def ensure_schema(db_pool: ConnectionPool) -> None:
         pool=db_pool,
         query="SELECT table_name FROM information_schema.tables WHERE table_schema=%s",
         params=(DatabaseSchema.ANALYTICS.value,),
-        fetch=True
+        fetch=True,
     )
     existing = {r[0] for r in rows} if rows else set()
 
     for cls in classes:
-        base = cls._endpoint.strip('/').replace('/', '_')
+        base = cls._endpoint.strip("/").replace("/", "_")
         scd1 = base
         scd2 = f"{base}_scd2"
         target = cls.get_table_name()
@@ -138,8 +138,7 @@ def sync_table_indexes(db_pool: ConnectionPool, model: type[BaseIGDBSchema]) -> 
     schema = DatabaseSchema.ANALYTICS.value
     table_name = model.get_table_name()
     expected_indexes = {
-        model.get_index_name(cols): cols
-        for cols in model.get_indexes()
+        model.get_index_name(cols): cols for cols in model.get_indexes()
     }
 
     # Query existing managed indexes on the target table
@@ -161,7 +160,7 @@ def sync_table_indexes(db_pool: ConnectionPool, model: type[BaseIGDBSchema]) -> 
         pool=db_pool,
         query=query_existing,
         params=(schema, table_name, managed_prefix),
-        fetch=True
+        fetch=True,
     )
     existing_indexes = {r[0] for r in rows} if rows else set()
 
@@ -170,8 +169,7 @@ def sync_table_indexes(db_pool: ConnectionPool, model: type[BaseIGDBSchema]) -> 
     for idx_name in to_drop:
         _validate_identifier(idx_name, "index")
         execute_sql_from_string(
-            pool=db_pool,
-            query=f'DROP INDEX IF EXISTS "{schema}"."{idx_name}";'
+            pool=db_pool, query=f'DROP INDEX IF EXISTS "{schema}"."{idx_name}";'
         )
 
     # Create newly added indexes
@@ -181,14 +179,14 @@ def sync_table_indexes(db_pool: ConnectionPool, model: type[BaseIGDBSchema]) -> 
         cols_str = ", ".join(f'"{c}"' for c in cols)
         execute_sql_from_string(
             pool=db_pool,
-            query=f'CREATE INDEX IF NOT EXISTS {idx_name} ON "{schema}"."{table_name}" ({cols_str});'
+            query=f'CREATE INDEX IF NOT EXISTS {idx_name} ON "{schema}"."{table_name}" ({cols_str});',
         )
 
 
 def download_and_parse_batches(
     azure_client: DataLakeServiceClient | BlobServiceClient,
     Model: type,
-    paths: list[str]
+    paths: list[str],
 ) -> pl.DataFrame:
     """Downloads raw json blobs from ADLS and parses them into a Polars DataFrame."""
     if not paths:
@@ -212,8 +210,12 @@ def download_and_parse_batches(
             f"Missing raw blob(s) for {Model.__name__}: {len(missing)} file(s)"
         )
 
-    frames = [pl.read_json(io.BytesIO(b), infer_schema_length=None) for b in raw_blobs if b is not None]
-    return pl.concat(frames, how='diagonal_relaxed') if frames else pl.DataFrame()
+    frames = [
+        pl.read_json(io.BytesIO(b), infer_schema_length=None)
+        for b in raw_blobs
+        if b is not None
+    ]
+    return pl.concat(frames, how="diagonal_relaxed") if frames else pl.DataFrame()
 
 
 def get_data_from_datalake(
@@ -232,10 +234,9 @@ def get_data_from_datalake(
         endpoint=Model._endpoint,
         start_watermark=task.start_watermark,
         end_watermark=task.end_watermark,
-        full_load=Model._full_load
+        full_load=Model._full_load,
     )
     return download_and_parse_batches(azure_client, Model, paths)
-
 
 
 def _stringify_for_hash(df: pl.DataFrame, column: str) -> pl.Expr:
@@ -249,6 +250,7 @@ def _stringify_for_hash(df: pl.DataFrame, column: str) -> pl.Expr:
             .fill_null("")
         )
     return pl.col(column).cast(pl.Utf8).fill_null("")
+
 
 def enforce_schema_and_types(Model: type, df: pl.DataFrame) -> pl.DataFrame:
     """
@@ -270,21 +272,21 @@ def enforce_schema_and_types(Model: type, df: pl.DataFrame) -> pl.DataFrame:
             exprs.append(pl.lit(None).alias(name))
 
     aligned_df = df.select(exprs)
-    
+
     aligned_df = pt.DataFrame(aligned_df).set_model(Model).cast()
 
     # Compute row hashes for data lineage/change tracking
     hash_expr = pl.concat_str(
-        [_stringify_for_hash(aligned_df, c) for c in expected_fields],
-        separator="|"
-    ).map_elements(lambda s: sha256(s.encode("utf-8")).hexdigest(), return_dtype=pl.Utf8)
+        [_stringify_for_hash(aligned_df, c) for c in expected_fields], separator="|"
+    ).map_elements(
+        lambda s: sha256(s.encode("utf-8")).hexdigest(), return_dtype=pl.Utf8
+    )
 
-    now_ts = datetime.now(timezone.utc)
-    
-    return aligned_df.with_columns([
-        pl.lit(now_ts).alias("_ingested_at"),
-        hash_expr.alias("_hash")
-    ])
+    now_ts = datetime.now(UTC)
+
+    return aligned_df.with_columns(
+        [pl.lit(now_ts).alias("_ingested_at"), hash_expr.alias("_hash")]
+    )
 
 
 def deduplicate_records(df: pl.DataFrame) -> pl.DataFrame:
@@ -308,7 +310,7 @@ def extract_m2m_relationships(Model: type, df: pl.DataFrame) -> dict[str, pl.Dat
     if df.is_empty() or Model._conserve_history or "id" not in df.columns:
         return {}
 
-    base_name = Model._endpoint.strip('/').replace('/', '_')
+    base_name = Model._endpoint.strip("/").replace("/", "_")
     singular_base = Model._to_singular(base_name)
     m2m_dfs: dict[str, pl.DataFrame] = {}
 
@@ -326,10 +328,7 @@ def extract_m2m_relationships(Model: type, df: pl.DataFrame) -> dict[str, pl.Dat
                 df.select(["id", field_name])
                 .explode(field_name)
                 .drop_nulls(subset=[field_name])
-                .rename({
-                    "id": f"{singular_base}_id",
-                    field_name: f"{singular_rel}_id"
-                })
+                .rename({"id": f"{singular_base}_id", field_name: f"{singular_rel}_id"})
                 .unique()
             )
             if not m2m_df.is_empty():
@@ -431,12 +430,7 @@ def upsert_into_postgres(
     staging_table = f"_staging_{table_name}"
 
     # Write to staging table (replace ensures idempotency on retry)
-    update_into_db(
-        schema=schema,
-        table=staging_table,
-        df=df,
-        if_table_exists="replace"
-    )
+    update_into_db(schema=schema, table=staging_table, df=df, if_table_exists="replace")
 
     try:
         cols = [f'"{c}"' for c in df.columns]
@@ -446,7 +440,11 @@ def upsert_into_postgres(
         if is_m2m:
             on_conflict_clause = "DO NOTHING"
         else:
-            update_assignments = [f'{c} = EXCLUDED.{c}' for c in cols if c.strip('"') not in conflict_columns]
+            update_assignments = [
+                f"{c} = EXCLUDED.{c}"
+                for c in cols
+                if c.strip('"') not in conflict_columns
+            ]
             on_conflict_clause = (
                 f"DO UPDATE SET {', '.join(update_assignments)}"
                 if update_assignments
@@ -474,13 +472,15 @@ def upsert_into_postgres(
     finally:
         cleanup_query = f"DROP TABLE IF EXISTS {schema_name}.{staging_table};"
         execute_sql_from_string(pool=db_pool, query=cleanup_query)
+
+
 def load_table_dataframe_to_postgres(
     db_pool: ConnectionPool,
     Model: type,
     task: AnalyticsTask,
     raw_df: pl.DataFrame,
     run_id: str,
-    max_batch_id: int = 0
+    max_batch_id: int = 0,
 ) -> int:
     """
     Applies schema enforcement, deduplication, M2M relationship extraction,
@@ -524,27 +524,36 @@ def load_table_dataframe_to_postgres(
     m2m_dfs = extract_m2m_relationships(Model=Model, df=clean_df)
 
     if Model._conserve_history:
-        if "updated_at" not in clean_df.columns or clean_df["updated_at"].null_count() > 0:
+        if (
+            "updated_at" not in clean_df.columns
+            or clean_df["updated_at"].null_count() > 0
+        ):
             raise ValueError(
                 f"SCD2 records for {Model.__name__} require a non-null updated_at value"
             )
-        clean_df = clean_df.with_columns([
-            pl.from_epoch(pl.col("updated_at"), time_unit="s")
-            .dt.replace_time_zone("UTC")
-            .alias("_valid_from"),
-            pl.lit(
-                None,
-                dtype=pl.Datetime(time_unit="us", time_zone="UTC"),
-            ).alias("_valid_to"),
-            pl.lit(True).alias("_is_current"),
-        ])
+        clean_df = clean_df.with_columns(
+            [
+                pl.from_epoch(pl.col("updated_at"), time_unit="s")
+                .dt.replace_time_zone("UTC")
+                .alias("_valid_from"),
+                pl.lit(
+                    None,
+                    dtype=pl.Datetime(time_unit="us", time_zone="UTC"),
+                ).alias("_valid_to"),
+                pl.lit(True).alias("_is_current"),
+            ]
+        )
 
     # Drop list columns from main table if non-SCD2 (since list cols go into M2M tables)
     if not Model._conserve_history:
         main_df_cols = [
-            c for c in clean_df.columns
-            if c in Model.model_fields  # guard first to prevent KeyError on tech columns
-            and not _LIST_RE.match(Model._convert_to_polar_types(Model.model_fields[c].annotation))
+            c
+            for c in clean_df.columns
+            if c
+            in Model.model_fields  # guard first to prevent KeyError on tech columns
+            and not _LIST_RE.match(
+                Model._convert_to_polar_types(Model.model_fields[c].annotation)
+            )
         ] + ["_ingested_at", "_hash"]
         main_df = clean_df.select(main_df_cols)
     else:
@@ -554,7 +563,12 @@ def load_table_dataframe_to_postgres(
     conflict_cols = ["id", "_valid_from"] if Model._conserve_history else ["id"]
 
     if Model._full_load:
-        update_into_db(schema=DatabaseSchema.ANALYTICS, table=table_name, df=main_df, if_table_exists="replace")
+        update_into_db(
+            schema=DatabaseSchema.ANALYTICS,
+            table=table_name,
+            df=main_df,
+            if_table_exists="replace",
+        )
     else:
         upsert_into_postgres(
             db_pool=db_pool,
@@ -573,22 +587,22 @@ def load_table_dataframe_to_postgres(
             table_name=m2m_table,
             df=m2m_df,
             conflict_columns=m2m_conflict,
-            is_m2m=True
+            is_m2m=True,
         )
 
     # Checkpoints and Fallbacks
     if task.is_fallback and task.event_id:
         update_fallback_event_status(
-            db_pool,
-            task.event_id,
-            status="IN_PROGRESS",
-            records_processed=len(main_df)
+            db_pool, task.event_id, status="IN_PROGRESS", records_processed=len(main_df)
         )
     else:
-        raw_max = main_df["updated_at"].max() if "updated_at" in main_df.columns else None
-        new_watermark: int = int(raw_max) if isinstance(raw_max, (int, float)) else task.start_watermark
-        if new_watermark < task.start_watermark:
-            new_watermark = task.start_watermark
+        raw_max = (
+            main_df["updated_at"].max() if "updated_at" in main_df.columns else None
+        )
+        new_watermark: int = (
+            int(raw_max) if isinstance(raw_max, (int, float)) else task.start_watermark
+        )
+        new_watermark = max(new_watermark, task.start_watermark)
 
         upsert_checkpoint(
             pool=db_pool,
@@ -598,13 +612,13 @@ def load_table_dataframe_to_postgres(
             layer="ANALYTICS",
             offset_val=0,
             run_id=None,
-            last_batch_id=max_batch_id
+            last_batch_id=max_batch_id,
         )
         upsert_fallback_checkpoint(
-            pool=db_pool, 
-            table_name=Model.__name__, 
-            layer='ANALYTICS', 
-            fallback_watermark=new_watermark
+            pool=db_pool,
+            table_name=Model.__name__,
+            layer="ANALYTICS",
+            fallback_watermark=new_watermark,
         )
         task.start_watermark = new_watermark
 
@@ -613,7 +627,7 @@ def load_table_dataframe_to_postgres(
 
 
 def consume_batches_to_postgres(
-    azure_client: DataLakeServiceClient | BlobServiceClient, 
+    azure_client: DataLakeServiceClient | BlobServiceClient,
     db_pool: ConnectionPool,
     stop_event: threading.Event | None = None,
     poll_interval: float = 1.0,
@@ -644,7 +658,7 @@ def _consume_batches_to_postgres_locked(
     """
     run_id = str(uuid.uuid4())
     start_ingestion_run(pool=db_pool, run_id=run_id, layer="ANALYTICS")
-    
+
     run_status: Literal["COMPLETED", "FAILED"] = "COMPLETED"
     run_error = None
 
@@ -664,7 +678,7 @@ def _consume_batches_to_postgres_locked(
                     start_watermark=task.start_watermark,
                     end_watermark=task.end_watermark,
                     full_load=Model._full_load,
-                    limit=batch_limit
+                    limit=batch_limit,
                 )
 
                 if not refs:
@@ -703,12 +717,12 @@ def _consume_batches_to_postgres_locked(
                             task=task,
                             raw_df=raw_df,
                             run_id=run_id,
-                            max_batch_id=max_batch_id
+                            max_batch_id=max_batch_id,
                         )
                         print(
                             f"[ANALYTICS] Processed {records_count} records for {Model.__name__} "
                             f"({len(refs)} batch(es), up to batch_id={max_batch_id})",
-                            flush=True
+                            flush=True,
                         )
                     else:
                         if task.is_fallback and task.event_id:
@@ -726,7 +740,7 @@ def _consume_batches_to_postgres_locked(
                                 layer="ANALYTICS",
                                 offset_val=0,
                                 run_id=None,
-                                last_batch_id=max_batch_id
+                                last_batch_id=max_batch_id,
                             )
 
                     task.last_batch_id = max_batch_id
@@ -738,7 +752,12 @@ def _consume_batches_to_postgres_locked(
                     run_status = "FAILED"
                     log_to_discord(err_msg, AlertLevel.ERROR)
                     if task.is_fallback and task.event_id:
-                        update_fallback_event_status(db_pool, task.event_id, status="FAILED", error_message=err_msg)
+                        update_fallback_event_status(
+                            db_pool,
+                            task.event_id,
+                            status="FAILED",
+                            error_message=err_msg,
+                        )
                     raise
 
             # If no batches were ready in this cycle, check if producer is done
@@ -754,7 +773,7 @@ def _consume_batches_to_postgres_locked(
                             start_watermark=t.start_watermark,
                             end_watermark=t.end_watermark,
                             full_load=m._full_load,
-                            limit=1
+                            limit=1,
                         )
                         for m, t in data_to_ingest.items()
                     )
@@ -775,8 +794,7 @@ def _consume_batches_to_postgres_locked(
 
 
 def ingest_batches_to_postgres(
-    azure_client: DataLakeServiceClient | BlobServiceClient, 
-    db_pool: ConnectionPool
+    azure_client: DataLakeServiceClient | BlobServiceClient, db_pool: ConnectionPool
 ) -> None:
     """
     Backward-compatible one-shot batch consumption.
@@ -784,4 +802,6 @@ def ingest_batches_to_postgres(
     """
     done_event = threading.Event()
     done_event.set()
-    consume_batches_to_postgres(azure_client, db_pool, stop_event=done_event, batch_limit=50)
+    consume_batches_to_postgres(
+        azure_client, db_pool, stop_event=done_event, batch_limit=50
+    )

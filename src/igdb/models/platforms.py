@@ -1,11 +1,13 @@
 # third party
 import patito as pt
+
 # local
 from .BASE import BaseIGDBSchema
 
+
 # 4. Endpoint: /platforms
 class PlatformSchema(BaseIGDBSchema):
-    _endpoint  = "/platforms"
+    _endpoint = "/platforms"
     _full_load = True
 
     id: int = pt.Field(unique=True)
@@ -19,4 +21,3 @@ class PlatformSchema(BaseIGDBSchema):
     created_at: int | None = None
     updated_at: int | None = None
     checksum: str | None = None
-

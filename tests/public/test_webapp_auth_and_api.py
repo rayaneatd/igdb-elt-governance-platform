@@ -2,9 +2,9 @@ import os
 import unittest
 from unittest.mock import patch
 
-import app.server as server
-from app.server import app
+from app import server
 from app.backend.auth import authenticate_user
+from app.server import app
 
 
 class TestWebAppAuthAndApi(unittest.TestCase):
@@ -44,10 +44,10 @@ class TestWebAppAuthAndApi(unittest.TestCase):
 
     def test_admin_flow_and_analytics_endpoints(self):
         # Login
-        login_res = self.client.post("/api/login", json={
-            "username": self.admin_user,
-            "password": self.admin_pass
-        })
+        login_res = self.client.post(
+            "/api/login",
+            json={"username": self.admin_user, "password": self.admin_pass},
+        )
         self.assertEqual(login_res.status_code, 200)
         self.assertEqual(login_res.get_json()["role"], "ADMIN")
 
@@ -65,7 +65,9 @@ class TestWebAppAuthAndApi(unittest.TestCase):
         }
         with (
             patch.object(server, "db_pool", object()),
-            patch.object(server, "get_data_quality_results", return_value=[quality_result]),
+            patch.object(
+                server, "get_data_quality_results", return_value=[quality_result]
+            ),
         ):
             quality_res = self.client.get("/api/data-quality?limit=10")
         self.assertEqual(quality_res.status_code, 200)
@@ -110,10 +112,10 @@ class TestWebAppAuthAndApi(unittest.TestCase):
 
     def test_viewer_rbac_restrictions(self):
         # Login as viewer
-        login_res = self.client.post("/api/login", json={
-            "username": self.viewer_user,
-            "password": self.viewer_pass
-        })
+        login_res = self.client.post(
+            "/api/login",
+            json={"username": self.viewer_user, "password": self.viewer_pass},
+        )
         self.assertEqual(login_res.status_code, 200)
         self.assertEqual(login_res.get_json()["role"], "VIEWER")
 
@@ -122,17 +124,20 @@ class TestWebAppAuthAndApi(unittest.TestCase):
         self.assertEqual(kpis_res.status_code, 200)
 
         # Viewer is blocked from Admin operations (403 Forbidden)
-        override_res = self.client.post("/api/checkpoints/override", json={
-            "table_name": "GameSchema",
-            "activate_fallback": True
-        })
+        override_res = self.client.post(
+            "/api/checkpoints/override",
+            json={"table_name": "GameSchema", "activate_fallback": True},
+        )
         self.assertEqual(override_res.status_code, 403)
 
-        fallback_res = self.client.post("/api/fallback-events", json={
-            "table_name": "GameSchema",
-            "start_watermark": 1000,
-            "end_watermark": 2000
-        })
+        fallback_res = self.client.post(
+            "/api/fallback-events",
+            json={
+                "table_name": "GameSchema",
+                "start_watermark": 1000,
+                "end_watermark": 2000,
+            },
+        )
         self.assertEqual(fallback_res.status_code, 403)
 
 

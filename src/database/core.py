@@ -14,8 +14,9 @@ keeping the write path consistent with the rest of the Polars/Arrow stack.
 
 import os
 import re
+from collections.abc import Mapping, Sequence
 from enum import Enum
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Literal
 from urllib.parse import quote_plus
 
 import polars as pl
@@ -100,8 +101,7 @@ def _build_connection_uri() -> str:
         raise ValueError("Invalid environment: neither IS_DEV nor IS_PROD is set")
 
     return (
-        f"postgresql://{quote_plus(user)}:{quote_plus(password)}"
-        f"@{host}:{port}/{dbname}"
+        f"postgresql://{quote_plus(user)}:{quote_plus(password)}@{host}:{port}/{dbname}"
     )
 
 
@@ -123,11 +123,10 @@ def _execute(
     Returns:
         All fetched rows if fetch is True, otherwise None.
     """
-    with pool.connection() as conn:
-        with conn.transaction():
-            cur = conn.execute(query, params)  # pyrefly: ignore[bad-argument-type]
-            if fetch:
-                return cur.fetchall()
+    with pool.connection() as conn, conn.transaction():
+        cur = conn.execute(query, params)  # pyrefly: ignore[bad-argument-type]
+        if fetch:
+            return cur.fetchall()
     return None
 
 
@@ -192,7 +191,9 @@ def execute_sql_from_file(pool: ConnectionPool, path: str) -> None:
     _execute(pool, ddl)
 
 
-def read_from_db(pool: ConnectionPool, schema: DatabaseSchema | str, table: str) -> pl.DataFrame:
+def read_from_db(
+    pool: ConnectionPool, schema: DatabaseSchema | str, table: str
+) -> pl.DataFrame:
     """
     Reads a full table from the database into a Polars DataFrame.
 
@@ -220,7 +221,9 @@ def read_from_db(pool: ConnectionPool, schema: DatabaseSchema | str, table: str)
             query_str = query.as_string(conn)
             return pl.read_database(query_str, connection=conn)
     except Exception as e:
-        log_to_discord(f"read_from_db failed for {schema_name}.{table}: {e}", AlertLevel.ERROR)
+        log_to_discord(
+            f"read_from_db failed for {schema_name}.{table}: {e}", AlertLevel.ERROR
+        )
         raise
 
 
@@ -263,5 +266,7 @@ def update_into_db(
             if_table_exists=if_table_exists,
         )
     except Exception as e:
-        log_to_discord(f"update_into_db failed for {full_table_name}: {e}", AlertLevel.ERROR)
+        log_to_discord(
+            f"update_into_db failed for {full_table_name}: {e}", AlertLevel.ERROR
+        )
         raise

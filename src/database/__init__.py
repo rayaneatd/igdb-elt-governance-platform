@@ -18,38 +18,32 @@ This module provides functions for interacting with the database, including:
 - Upserting fallback checkpoints
 """
 
-
-from .types import TableCheckpoint, FallbackEvent, AnalyticsTask, RawBatchRef
-
+from .analytics import consume_batches_to_postgres, ingest_batches_to_postgres
 from .auth import init_database_engine
-
 from .core import (
-    execute_sql_from_string,
     execute_sql_from_file,
+    execute_sql_from_string,
     read_from_db,
-    update_into_db
+    update_into_db,
 )
-
-from .logs import (
-    start_ingestion_run,
-    complete_ingestion_run,
-    cleanup_orphan_runs,
-    log_batch,
-    log_schema_change,
-    get_checkpoints,
-    upsert_checkpoint,
-    get_recent_schema_hash,
-    get_recent_columns_snapshot,
-    get_unconsumed_raw_batches,
-    get_unconsumed_raw_batch_refs
-)
-
 from .fallback import (
-    get_pending_fallback_events,
     fallback_queue_lock,
+    get_pending_fallback_events,
     prepare_fallback_queue,
     update_fallback_event_status,
-    upsert_fallback_checkpoint
+    upsert_fallback_checkpoint,
 )
-
-from .analytics import ingest_batches_to_postgres, consume_batches_to_postgres
+from .logs import (
+    cleanup_orphan_runs,
+    complete_ingestion_run,
+    get_checkpoints,
+    get_recent_columns_snapshot,
+    get_recent_schema_hash,
+    get_unconsumed_raw_batch_refs,
+    get_unconsumed_raw_batches,
+    log_batch,
+    log_schema_change,
+    start_ingestion_run,
+    upsert_checkpoint,
+)
+from .types import AnalyticsTask, FallbackEvent, RawBatchRef, TableCheckpoint

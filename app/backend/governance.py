@@ -1,7 +1,8 @@
 import json
 from typing import Any
-from psycopg_pool import ConnectionPool
+
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 from src.igdb.models import BaseIGDBSchema
 
@@ -39,10 +40,9 @@ def get_runs_history(pool: ConnectionPool, limit: int = 50) -> list[dict[str, An
         ORDER BY started_at DESC
         LIMIT %s;
     """
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, (limit,))
-            return [dict(row) for row in cur.fetchall()]
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(query, (limit,))
+        return [dict(row) for row in cur.fetchall()]
 
 
 def get_all_checkpoints(pool: ConnectionPool) -> list[dict[str, Any]]:
@@ -53,46 +53,47 @@ def get_all_checkpoints(pool: ConnectionPool) -> list[dict[str, Any]]:
         FROM logs.ingestion_checkpoints
         ORDER BY table_name ASC;
     """
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query)
-            return [dict(row) for row in cur.fetchall()]
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(query)
+        return [dict(row) for row in cur.fetchall()]
 
 
 def set_checkpoint_override(
     pool: ConnectionPool,
     table_name: str,
     custom_watermark: int | None = None,
-    activate_fallback: bool = True
+    activate_fallback: bool = True,
 ) -> bool:
     """
     Triggers fallback override on a specific table checkpoint.
     """
-    with pool.connection() as conn:
-        with conn.transaction():
-            with conn.cursor() as cur:
-                if custom_watermark is not None:
-                    cur.execute("""
+    with pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+        if custom_watermark is not None:
+            cur.execute(
+                """
                         UPDATE logs.ingestion_checkpoints
                         SET fallback_watermark = %s,
                             is_override_active = %s,
                             updated_at = CURRENT_TIMESTAMP
                         WHERE table_name = %s;
-                    """, (custom_watermark, activate_fallback, table_name))
-                else:
-                    cur.execute("""
+                    """,
+                (custom_watermark, activate_fallback, table_name),
+            )
+        else:
+            cur.execute(
+                """
                         UPDATE logs.ingestion_checkpoints
                         SET is_override_active = %s,
                             updated_at = CURRENT_TIMESTAMP
                         WHERE table_name = %s;
-                    """, (activate_fallback, table_name))
-                return cur.rowcount > 0
+                    """,
+                (activate_fallback, table_name),
+            )
+        return cur.rowcount > 0
 
 
 def get_recent_batches(
-    pool: ConnectionPool,
-    limit: int = 100,
-    table_name: str | None = None
+    pool: ConnectionPool, limit: int = 100, table_name: str | None = None
 ) -> list[dict[str, Any]]:
     """Retrieves recent batch logs."""
     query = """
@@ -103,10 +104,9 @@ def get_recent_batches(
         ORDER BY created_at DESC
         LIMIT %s;
     """
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, (table_name, table_name, limit))
-            return [dict(row) for row in cur.fetchall()]
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(query, (table_name, table_name, limit))
+        return [dict(row) for row in cur.fetchall()]
 
 
 def get_data_quality_results(
@@ -121,10 +121,9 @@ def get_data_quality_results(
         ORDER BY created_at DESC, id DESC
         LIMIT %s;
     """
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, (limit,))
-            return [dict(row) for row in cur.fetchall()]
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(query, (limit,))
+        return [dict(row) for row in cur.fetchall()]
 
 
 def get_schema_drifts(pool: ConnectionPool) -> list[dict[str, Any]]:
@@ -160,20 +159,35 @@ def get_schema_drifts(pool: ConnectionPool) -> list[dict[str, Any]]:
 
                 summary_parts = []
                 if added:
-                    summary_parts.append(f"+{len(added)} col: {', '.join(added[:3])}{'...' if len(added) > 3 else ''}")
+                    summary_parts.append(
+                        f"+{len(added)} col: {', '.join(added[:3])}{'...' if len(added) > 3 else ''}"
+                    )
                 if removed:
-                    summary_parts.append(f"-{len(removed)} col: {', '.join(removed[:3])}{'...' if len(removed) > 3 else ''}")
+                    summary_parts.append(
+                        f"-{len(removed)} col: {', '.join(removed[:3])}{'...' if len(removed) > 3 else ''}"
+                    )
                 if type_changed:
-                    summary_parts.append(f"~{len(type_changed)} type: {', '.join(type_changed.keys())}")
+                    summary_parts.append(
+                        f"~{len(type_changed)} type: {', '.join(type_changed.keys())}"
+                    )
 
                 item["added"] = added
                 item["removed"] = removed
                 item["type_changed"] = type_changed
-                item["changes_summary"] = " | ".join(summary_parts) if summary_parts else "Initial Snapshot / Unchanged"
+                item["changes_summary"] = (
+                    " | ".join(summary_parts)
+                    if summary_parts
+                    else "Initial Snapshot / Unchanged"
+                )
 
-                item["column_name"] = ", ".join(added) if added else (", ".join(removed) if removed else "-")
+                item["column_name"] = (
+                    ", ".join(added)
+                    if added
+                    else (", ".join(removed) if removed else "-")
+                )
                 item["data_type"] = (
-                    f"MODIFIED ({len(type_changed)})" if type_changed
+                    f"MODIFIED ({len(type_changed)})"
+                    if type_changed
                     else ("NEW COLUMN" if added else "UNCHANGED")
                 )
 
@@ -187,7 +201,7 @@ def create_fallback_event(
     table_name: str,
     start_watermark: int,
     end_watermark: int,
-    layer: str = "RAW"
+    layer: str = "RAW",
 ) -> dict[str, Any]:
     """Creates a new PENDING fallback event in logs.fallback_events."""
     query = """
@@ -195,10 +209,9 @@ def create_fallback_event(
         VALUES (%s, %s, %s, %s, 'PENDING')
         RETURNING event_id::text, table_name, layer, start_watermark, end_watermark, status, created_at;
     """
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, (table_name, layer, start_watermark, end_watermark))
-            return dict(cur.fetchone())  # pyrefly: ignore
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(query, (table_name, layer, start_watermark, end_watermark))
+        return dict(cur.fetchone())  # pyrefly: ignore
 
 
 def get_fallback_events(pool: ConnectionPool, limit: int = 50) -> list[dict[str, Any]]:
@@ -210,7 +223,6 @@ def get_fallback_events(pool: ConnectionPool, limit: int = 50) -> list[dict[str,
         ORDER BY created_at DESC
         LIMIT %s;
     """
-    with pool.connection() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, (limit,))
-            return [dict(row) for row in cur.fetchall()]
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(query, (limit,))
+        return [dict(row) for row in cur.fetchall()]

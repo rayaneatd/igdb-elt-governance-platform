@@ -1,6 +1,7 @@
+import logging
 import os
 import sys
-import logging
+
 from dotenv import load_dotenv
 
 # Ensure project root is in sys.path and environment is loaded
@@ -11,32 +12,32 @@ if PROJECT_ROOT not in sys.path:
 load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 
 from flask import Flask, jsonify, render_template, request, session
-from src.database.auth import init_database_engine
-from app.backend.auth import authenticate_user, login_required, admin_required
-from app.backend.runtime_config import configure_web_app
-from app.backend.governance import (
-    get_registered_tables,
-    get_dashboard_stats,
-    get_runs_history,
-    get_all_checkpoints,
-    set_checkpoint_override,
-    get_recent_batches,
-    get_data_quality_results,
-    get_schema_drifts,
-    create_fallback_event,
-    get_fallback_events,
-)
+
+from app.backend.auth import admin_required, authenticate_user, login_required
 from app.backend.dashboard import (
-    get_market_kpis,
     get_genres_distribution,
+    get_market_kpis,
     get_platforms_distribution,
     get_releases_timeline,
     get_top_rated_games,
     search_games_explorer,
-    clear_analytics_cache,
 )
-from src.igdb.models import BaseIGDBSchema
+from app.backend.governance import (
+    create_fallback_event,
+    get_all_checkpoints,
+    get_dashboard_stats,
+    get_data_quality_results,
+    get_fallback_events,
+    get_recent_batches,
+    get_registered_tables,
+    get_runs_history,
+    get_schema_drifts,
+    set_checkpoint_override,
+)
+from app.backend.runtime_config import configure_web_app
 from src.database.analytics import sync_table_indexes
+from src.database.auth import init_database_engine
+from src.igdb.models import BaseIGDBSchema
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 
@@ -67,7 +68,7 @@ db_pool = init_database_engine()
 try:
     for _model in BaseIGDBSchema.__subclasses__():
         if getattr(_model, "_index_at", ()):
-            sync_table_indexes(db_pool=db_pool, model=_model) # pyrefly: ignore
+            sync_table_indexes(db_pool=db_pool, model=_model)  # pyrefly: ignore
 except Exception as _e:
     logging.warning("[startup] Index sync failed (non-fatal): %s", _e)
 
@@ -86,11 +87,14 @@ def health():
 # Auth APIs
 # ================================================================
 
+
 @app.route("/api/me", methods=["GET"])
 def api_me():
     user = session.get("user")
     if user:
-        return jsonify({"logged_in": True, "username": user["username"], "role": user["role"]})
+        return jsonify(
+            {"logged_in": True, "username": user["username"], "role": user["role"]}
+        )
     return jsonify({"logged_in": False, "username": None, "role": None})
 
 
@@ -102,10 +106,18 @@ def api_login():
 
     user = authenticate_user(username, password)
     if not user:
-        return jsonify({"error": "Invalid credentials. Please verify your username and password."}), 401
+        return jsonify(
+            {"error": "Invalid credentials. Please verify your username and password."}
+        ), 401
 
     session["user"] = {"username": user["username"], "role": user["role"]}
-    return jsonify({"message": "Login successful", "username": user["username"], "role": user["role"]})
+    return jsonify(
+        {
+            "message": "Login successful",
+            "username": user["username"],
+            "role": user["role"],
+        }
+    )
 
 
 @app.route("/api/logout", methods=["POST"])
@@ -117,6 +129,7 @@ def api_logout():
 # ================================================================
 # Market Analytics APIs (Protected by login_required)
 # ================================================================
+
 
 @app.route("/api/analytics/kpis", methods=["GET"])
 @login_required
@@ -176,8 +189,8 @@ def api_analytics_top_games():
 def api_analytics_games():
     if not db_pool:
         return jsonify({"error": "Database connection pool not initialized"}), 500
-    search = request.args.get("search", default=None, type=str) # pyrefly: ignore
-    genre_id = request.args.get("genre_id", default=None, type=int)# pyrefly: ignore
+    search = request.args.get("search", default=None, type=str)  # pyrefly: ignore
+    genre_id = request.args.get("genre_id", default=None, type=int)  # pyrefly: ignore
     sort_by = request.args.get("sort_by", default="rating", type=str)
     limit = request.args.get("limit", default=25, type=int)
     offset = request.args.get("offset", default=0, type=int)
@@ -188,7 +201,7 @@ def api_analytics_games():
         genre_id=genre_id,
         sort_by=sort_by,
         limit=limit,
-        offset=offset
+        offset=offset,
     )
     return jsonify(results)
 
@@ -196,6 +209,7 @@ def api_analytics_games():
 # ================================================================
 # Governance & ELT APIs (Protected by login_required)
 # ================================================================
+
 
 @app.route("/api/stats", methods=["GET"])
 @login_required
@@ -253,12 +267,14 @@ def api_override_checkpoint():
     )
 
     if success:
-        return jsonify({
-            "message": f"Fallback successfully activated for {table_name}",
-            "table_name": table_name,
-            "is_override_active": activate_fallback,
-            "custom_watermark": custom_watermark,
-        })
+        return jsonify(
+            {
+                "message": f"Fallback successfully activated for {table_name}",
+                "table_name": table_name,
+                "is_override_active": activate_fallback,
+                "custom_watermark": custom_watermark,
+            }
+        )
     else:
         return jsonify({"error": f"Table {table_name} not found in checkpoints"}), 404
 
@@ -284,13 +300,19 @@ def api_create_fallback_event():
     end_watermark = data.get("end_watermark")
 
     if not table_name or start_watermark is None or end_watermark is None:
-        return jsonify({"error": "Missing required fields: table_name, start_watermark, end_watermark"}), 400
+        return jsonify(
+            {
+                "error": "Missing required fields: table_name, start_watermark, end_watermark"
+            }
+        ), 400
 
     try:
         start_watermark = int(start_watermark)
         end_watermark = int(end_watermark)
     except ValueError:
-        return jsonify({"error": "Invalid format for start_watermark / end_watermark timestamps"}), 400
+        return jsonify(
+            {"error": "Invalid format for start_watermark / end_watermark timestamps"}
+        ), 400
 
     event = create_fallback_event(db_pool, table_name, start_watermark, end_watermark)
     return jsonify({"message": "Fallback event successfully created", "event": event})
@@ -302,7 +324,7 @@ def api_batches():
     if not db_pool:
         return jsonify({"error": "Database pool unavailable"}), 500
     limit = request.args.get("limit", default=100, type=int)
-    table_name = request.args.get("table_name", default=None, type=str) # pyrefly: ignore
+    table_name = request.args.get("table_name", default=None, type=str)  # pyrefly: ignore
     batches = get_recent_batches(db_pool, limit=limit, table_name=table_name)
     return jsonify(batches)
 

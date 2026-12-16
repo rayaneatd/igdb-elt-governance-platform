@@ -1,24 +1,23 @@
-from psycopg_pool import ConnectionPool 
-from src.config import (
-    # dev postgres credentials
-    DEV_POSTGRES_USER, 
-    DEV_POSTGRES_PASSWORD,
-    DEV_POSTGRES_HOST,
-    DEV_POSTGRES_PORT,
-    DEV_POSTGRES_DB,
-    # prod postgres credentials
-    PROD_POSTGRES_USER,
-    PROD_POSTGRES_PASSWORD,
-    PROD_POSTGRES_HOST,
-    PROD_POSTGRES_PORT,
-    PROD_POSTGRES_DB,
+from psycopg_pool import ConnectionPool
 
+from src.config import (
+    DEV_POSTGRES_DB,
+    DEV_POSTGRES_HOST,
+    DEV_POSTGRES_PASSWORD,
+    DEV_POSTGRES_PORT,
+    # dev postgres credentials
+    DEV_POSTGRES_USER,
     # project env helpers
     IS_DEV,
-    IS_PROD
+    IS_PROD,
+    PROD_POSTGRES_DB,
+    PROD_POSTGRES_HOST,
+    PROD_POSTGRES_PASSWORD,
+    PROD_POSTGRES_PORT,
+    # prod postgres credentials
+    PROD_POSTGRES_USER,
 )
-
-from src.utils.alerting import log_to_discord, AlertLevel
+from src.utils.alerting import AlertLevel, log_to_discord
 
 
 # initialize database engine
@@ -35,10 +34,8 @@ def init_database_engine() -> ConnectionPool | None:
     """
 
     try:
-        
         pool: ConnectionPool | None = None
-        
-        
+
         if IS_DEV:
             pool = ConnectionPool(
                 kwargs={
@@ -69,7 +66,6 @@ def init_database_engine() -> ConnectionPool | None:
             )
         else:
             raise ValueError("Invalid environment")
-        
 
         return pool
     except Exception as e:

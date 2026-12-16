@@ -1,17 +1,15 @@
 import unittest
-from src.igdb.models import GameSchema, GenreSchema, BaseIGDBSchema
+
+from src.igdb.models import GameSchema, GenreSchema
 
 
 class TestIGDBModels(unittest.TestCase):
-
     def test_apicalypse_query_builder_contains_declared_fields(self):
         """
         Verifies that the query uses an inclusive watermark so boundary records can be replayed.
         """
         query = GameSchema.build_query(
-            last_update_value=1700000000,
-            limit=500,
-            offset=0
+            last_update_value=1700000000, limit=500, offset=0
         )
 
         self.assertTrue(query.startswith("fields "))

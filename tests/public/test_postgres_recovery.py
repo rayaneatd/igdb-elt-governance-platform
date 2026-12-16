@@ -1,7 +1,7 @@
 import os
 import unittest
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,7 +24,6 @@ from src.database.fallback import (
 from src.database.logs import get_unconsumed_raw_batch_refs
 from src.database.types import AnalyticsTask, RawBatchRef
 from src.igdb.models import CompanySchema, GameSchema
-
 
 POSTGRES_INTEGRATION_ENABLED = (
     os.getenv("RUN_POSTGRES_INTEGRATION_TESTS", "").lower() == "1"
@@ -71,11 +70,7 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
         self.model = type(
             f"IntegrationCompanySchema_{suffix}",
             (CompanySchema,),
-            {
-                "get_table_name": classmethod(
-                    lambda model_cls: self.table_name
-                )
-            },
+            {"get_table_name": classmethod(lambda model_cls: self.table_name)},
         )
         self.quality_table_names = [self.model.__name__]
         self.batch_ref = RawBatchRef(
@@ -83,13 +78,15 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
             path="integration/company.json",
             cursor_value=100,
             offset_value=0,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
-        self.raw_df = pl.DataFrame({
-            "id": [7],
-            "name": ["Integration test studio"],
-            "updated_at": [150],
-        })
+        self.raw_df = pl.DataFrame(
+            {
+                "id": [7],
+                "name": ["Integration test studio"],
+                "updated_at": [150],
+            }
+        )
 
         with self.pool.connection() as conn:
             checkpoint_table_exists = conn.execute(
@@ -174,23 +171,22 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
         table_name = f"IntegrationQueue_{suffix}"
         oldest_id = str(uuid.uuid4())
         newest_id = str(uuid.uuid4())
-        created_at = datetime.now(timezone.utc)
+        created_at = datetime.now(UTC)
 
         try:
-            with self.pool.connection() as conn:
-                with conn.cursor() as cur:
-                    cur.executemany(
-                        """
+            with self.pool.connection() as conn, conn.cursor() as cur:
+                cur.executemany(
+                    """
                         INSERT INTO logs.fallback_events
                             (event_id, table_name, layer, start_watermark,
                              end_watermark, status, created_at)
                         VALUES (%s, %s, 'RAW', %s, %s, 'PENDING', %s)
                         """,
-                        [
-                            (oldest_id, table_name, 100, 200, created_at),
-                            (newest_id, table_name, 200, 300, created_at),
-                        ],
-                    )
+                    [
+                        (oldest_id, table_name, 100, 200, created_at),
+                        (newest_id, table_name, 200, 300, created_at),
+                    ],
+                )
 
             events = [
                 event
@@ -305,15 +301,19 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
         finally:
             with self.pool.connection() as conn:
                 conn.execute("DELETE FROM logs.batch_logs WHERE run_id = %s", (run_id,))
-                conn.execute("DELETE FROM logs.ingestion_runs WHERE run_id = %s", (run_id,))
+                conn.execute(
+                    "DELETE FROM logs.ingestion_runs WHERE run_id = %s", (run_id,)
+                )
 
     def test_data_quality_results_are_persisted_and_duplicates_are_reported(self):
         run_id = self._create_ingestion_run()
-        raw_df = pl.DataFrame({
-            "id": [7, 7],
-            "name": ["Older value", "Latest value"],
-            "updated_at": [100, 150],
-        })
+        raw_df = pl.DataFrame(
+            {
+                "id": [7, 7],
+                "name": ["Older value", "Latest value"],
+                "updated_at": [100, 150],
+            }
+        )
 
         analytics.load_table_dataframe_to_postgres(
             db_pool=self.pool,
@@ -358,11 +358,13 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
 
     def test_failed_data_quality_results_are_persisted_and_block_loading(self):
         run_id = self._create_ingestion_run()
-        invalid_df = pl.DataFrame({
-            "id": [7, None],
-            "name": ["Valid row", "Invalid row"],
-            "updated_at": [150, None],
-        })
+        invalid_df = pl.DataFrame(
+            {
+                "id": [7, None],
+                "name": ["Valid row", "Invalid row"],
+                "updated_at": [150, None],
+            }
+        )
 
         with patch.object(analytics, "log_to_discord"):
             with self.assertRaisesRegex(ValueError, "DQ checks failed"):
@@ -437,9 +439,15 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
         try:
             with (
                 patch.object(analytics, "ensure_schema"),
-                patch.object(analytics, "_get_watermark_dict", return_value={self.model: task}),
-                patch.object(analytics, "get_unconsumed_raw_batch_refs", side_effect=find_refs),
-                patch.object(analytics, "download_and_parse_batches", return_value=self.raw_df),
+                patch.object(
+                    analytics, "_get_watermark_dict", return_value={self.model: task}
+                ),
+                patch.object(
+                    analytics, "get_unconsumed_raw_batch_refs", side_effect=find_refs
+                ),
+                patch.object(
+                    analytics, "download_and_parse_batches", return_value=self.raw_df
+                ),
                 patch.object(analytics, "log_to_discord"),
             ):
                 analytics.consume_batches_to_postgres(
@@ -483,7 +491,9 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
 
         with (
             patch.object(analytics, "ensure_schema"),
-            patch.object(analytics, "_get_watermark_dict", return_value={self.model: task}),
+            patch.object(
+                analytics, "_get_watermark_dict", return_value={self.model: task}
+            ),
             patch.object(
                 analytics,
                 "get_unconsumed_raw_batch_refs",
@@ -513,24 +523,28 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
                 raise RuntimeError("injected SQL upsert failure")
             return real_execute_sql(query=query, **kwargs)
 
-        with patch.object(
-            analytics,
-            "execute_sql_from_string",
-            side_effect=fail_target_upsert_once,
+        with (
+            patch.object(
+                analytics,
+                "execute_sql_from_string",
+                side_effect=fail_target_upsert_once,
+            ),
+            self.assertRaisesRegex(RuntimeError, "injected SQL upsert failure"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "injected SQL upsert failure"):
-                self._run_consumer()
+            self._run_consumer()
 
         self.assertEqual(self._read_target_rows(), [])
         self.assertIsNone(self._read_checkpoint())
 
-        with patch.object(
-            analytics,
-            "upsert_checkpoint",
-            side_effect=RuntimeError("injected checkpoint failure"),
+        with (
+            patch.object(
+                analytics,
+                "upsert_checkpoint",
+                side_effect=RuntimeError("injected checkpoint failure"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "injected checkpoint failure"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "injected checkpoint failure"):
-                self._run_consumer()
+            self._run_consumer()
 
         self.assertEqual(self._read_target_rows(), [(7, "Integration test studio")])
         self.assertIsNone(self._read_checkpoint())
@@ -566,25 +580,29 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
             path="integration/game.json",
             cursor_value=100,
             offset_value=0,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
-        self.raw_df = pl.DataFrame({
-            "id": [17],
-            "name": ["Integration test game"],
-            "updated_at": [150],
-            "genres": [[4, 8]],
-        })
+        self.raw_df = pl.DataFrame(
+            {
+                "id": [17],
+                "name": ["Integration test game"],
+                "updated_at": [150],
+                "genres": [[4, 8]],
+            }
+        )
 
         try:
             execute_sql_from_string(self.pool, self.model.build_pg_query())
 
-            with patch.object(
-                analytics,
-                "upsert_checkpoint",
-                side_effect=RuntimeError("injected checkpoint failure"),
+            with (
+                patch.object(
+                    analytics,
+                    "upsert_checkpoint",
+                    side_effect=RuntimeError("injected checkpoint failure"),
+                ),
+                self.assertRaisesRegex(RuntimeError, "injected checkpoint failure"),
             ):
-                with self.assertRaisesRegex(RuntimeError, "injected checkpoint failure"):
-                    self._run_consumer()
+                self._run_consumer()
 
             self.assertEqual(self._read_target_count(), 1)
             self.assertIsNone(self._read_checkpoint())
@@ -597,12 +615,14 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
                 (self.batch_ref.batch_id, 150),
             )
 
-            updated_raw_df = pl.DataFrame({
-                "id": [17],
-                "name": ["Updated integration test game"],
-                "updated_at": [200],
-                "genres": [[4, 8]],
-            })
+            updated_raw_df = pl.DataFrame(
+                {
+                    "id": [17],
+                    "name": ["Updated integration test game"],
+                    "updated_at": [200],
+                    "genres": [[4, 8]],
+                }
+            )
             run_id = self._create_ingestion_run()
             analytics.load_table_dataframe_to_postgres(
                 db_pool=self.pool,

@@ -1,28 +1,28 @@
 # 1. stdlib
-from dataclasses import dataclass
 import json
 import time
 import traceback
 import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal
-from datetime import datetime, timezone
 
 # 2. third party
 from azure.storage.blob import BlobServiceClient
 from azure.storage.filedatalake import DataLakeServiceClient
 from psycopg_pool import ConnectionPool
 
-# 3. local 
+# 3. local
 from src.database import (
     complete_ingestion_run,
+    fallback_queue_lock,
     get_checkpoints,
     get_pending_fallback_events,
-    fallback_queue_lock,
-    prepare_fallback_queue,
     get_recent_columns_snapshot,
     get_recent_schema_hash,
     log_batch,
     log_schema_change,
+    prepare_fallback_queue,
     start_ingestion_run,
     update_fallback_event_status,
     upsert_checkpoint,
@@ -30,8 +30,8 @@ from src.database import (
 )
 from src.datalake.functions import Containers, write_into_raw
 from src.igdb.client import extract_igdb_data
+from src.igdb.models import BASE_IGDB_URL, BaseIGDBSchema
 from src.igdb.rate_limit import TokenBucket
-from src.igdb.models import BaseIGDBSchema, BASE_IGDB_URL
 from src.utils.alerting import AlertLevel, log_to_discord
 from src.utils.types import ChangedColumns, TypeChange
 
@@ -39,7 +39,7 @@ from src.utils.types import ChangedColumns, TypeChange
 # 0. CONFIG & CONSTANTS
 # ================================================================
 
-bucket = TokenBucket(capacity=4, fill_rate=4) # 4 req/s
+bucket = TokenBucket(capacity=4, fill_rate=4)  # 4 req/s
 
 
 def _send_failure_alert(message: str, level: AlertLevel, error: Exception) -> None:
@@ -52,6 +52,7 @@ def _send_failure_alert(message: str, level: AlertLevel, error: Exception) -> No
 @dataclass(slots=True)
 class IngestionTask:
     """Represents resolved ingestion parameter state for a table."""
+
     cursor: int
     end_watermark: int | None
     last_id: int
@@ -63,6 +64,7 @@ class IngestionTask:
 # ================================================================
 # 1. CHECKPOINT / FALLBACK
 # ================================================================
+
 
 def _construct_tables_dict(db_pool: ConnectionPool) -> dict[type, IngestionTask]:
     """
@@ -91,54 +93,55 @@ def _construct_tables_dict(db_pool: ConnectionPool) -> dict[type, IngestionTask]
                 last_id=0,
                 offset=0,
                 is_fallback_event=True,
-                event_id=event.event_id
+                event_id=event.event_id,
             )
         # 2. Standard continuous incremental checkpoint
         else:
             ckpt = checkpoints.get(name)
-            current_ts = ckpt.current_watermark if (ckpt and ckpt.current_watermark > 0) else cls._starting_point
+            current_ts = (
+                ckpt.current_watermark
+                if (ckpt and ckpt.current_watermark > 0)
+                else cls._starting_point
+            )
             resolved[cls] = IngestionTask(
                 cursor=current_ts,
                 end_watermark=None,
                 last_id=ckpt.last_id if ckpt else 0,
                 offset=ckpt.offset_val if ckpt else 0,
                 is_fallback_event=False,
-                event_id=None
+                event_id=None,
             )
 
     return resolved
 
 
 # ================================================================
-# 2. SCHEMA DRIFT 
+# 2. SCHEMA DRIFT
 # ================================================================
 
 
 def get_schema_diff(
-    logged_columns: dict[str, str],
-    current_columns: dict[str, str]
+    logged_columns: dict[str, str], current_columns: dict[str, str]
 ) -> ChangedColumns:
-        # first run
+    # first run
     if not logged_columns:
         return ChangedColumns(
-            added=list(current_columns.keys()),
-            removed=[],
-            type_changed={}
+            added=list(current_columns.keys()), removed=[], type_changed={}
         )
 
         # else
     return ChangedColumns(
-            #? the fields we added
+        # ? the fields we added
         added=list(current_columns.keys() - logged_columns.keys()),
-            #? the fields we removed
+        # ? the fields we removed
         removed=list(logged_columns.keys() - current_columns.keys()),
-            #? if data types are changed
+        # ? if data types are changed
         type_changed={
             col: TypeChange(old=logged_columns[col], new=current_columns[col])
             for col in logged_columns.keys() & current_columns.keys()
             if logged_columns[col] != current_columns[col]
-    }
-    )             
+        },
+    )
 
 
 def detect_and_log_schema_change(
@@ -146,15 +149,15 @@ def detect_and_log_schema_change(
     Model: Any,
     run_id: str,
     recent_schema_hash: str | None,
-    current_schema_hash: str
+    current_schema_hash: str,
 ):
     """Compare the current table schema against the last logged one and
     record any drift.
- 
+
     No-op if the schema hash hasn't changed. Never raises: failures here are
     reported to Discord and swallowed, since schema logging must not block
     ingestion.
- 
+
     Args:
         db_pool: Postgres connection pool.
         Model: Schema class of the table being checked.
@@ -164,27 +167,28 @@ def detect_and_log_schema_change(
     """
     # schema change detection
     try:
-        
         if recent_schema_hash != current_schema_hash:
             # we're going to compare the present with the past schema
-            logged_columns: dict[str, str] = get_recent_columns_snapshot(db_pool, Model.__name__)
-            current_columns: dict[str, str] = Model.get_columns_snapshot(format='dict')
+            logged_columns: dict[str, str] = get_recent_columns_snapshot(
+                db_pool, Model.__name__
+            )
+            current_columns: dict[str, str] = Model.get_columns_snapshot(format="dict")
             current_changed = get_schema_diff(logged_columns, current_columns)
-            
+
             log_schema_change(
                 db_pool,
                 Model.__name__,
                 current_schema_hash,
                 current_columns,
                 current_changed,
-                run_id
-            )  
+                run_id,
+            )
 
             # TODO: add a fallback event for the past until the change, once it's done also btw update the fallback event layer to analytics, recycling is peak
     except Exception as schema_err:
         log_to_discord(
             f"Schema change detection failed for table {Model.__name__}: {schema_err}",
-            AlertLevel.ERROR
+            AlertLevel.ERROR,
         )
 
 
@@ -193,13 +197,14 @@ def detect_and_log_schema_change(
 # ================================================================
 
 
-def _save_raw_batch(azure_client: DataLakeServiceClient | BlobServiceClient, 
-                    Model: type, 
-                    batch: list[dict], 
-                    cursor: int, 
-                    offset: int,
-                    now: datetime
-                    ) -> None:
+def _save_raw_batch(
+    azure_client: DataLakeServiceClient | BlobServiceClient,
+    Model: type,
+    batch: list[dict],
+    cursor: int,
+    offset: int,
+    now: datetime,
+) -> None:
     """
     Persists a raw page of records to the bronze/raw zone in ADLS.
     Path pattern keeps pages uniquely addressable and roughly time-ordered.
@@ -208,20 +213,12 @@ def _save_raw_batch(azure_client: DataLakeServiceClient | BlobServiceClient,
     path = f"IGDB/{str(Model._endpoint).lstrip('/')}/year={now.year}/month={now.month:02d}/day={now.day:02d}/{cursor}_{offset}.json"
 
     write_into_raw(
-        azure_client,
-        Containers.Data.value,
-        path,
-        json.dumps(batch).encode()
+        azure_client, Containers.Data.value, path, json.dumps(batch).encode()
     )
 
 
-
 def _ingest_tables(
-    db_pool: ConnectionPool,
-    azure_client,
-    Model: Any,
-    task: IngestionTask,
-    run_id: str
+    db_pool: ConnectionPool, azure_client, Model: Any, task: IngestionTask, run_id: str
 ):
     """
     Ingest a single IGDB table with resume + fallback support.
@@ -255,7 +252,7 @@ def _ingest_tables(
             Model=Model,
             run_id=run_id,
             recent_schema_hash=get_recent_schema_hash(db_pool, Model.__name__),
-            current_schema_hash=Model.get_signature()
+            current_schema_hash=Model.get_signature(),
         )
 
         while True:
@@ -267,14 +264,16 @@ def _ingest_tables(
                     if is_fallback_event and end_watermark is not None
                     else ""
                 ),
-                offset=offset
+                offset=offset,
             )
-            
+
             start_time = time.perf_counter()
             batch = []
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
 
-            def record_batch_attempt(status: str, error_message: str | None = None) -> None:
+            def record_batch_attempt(
+                status: str, error_message: str | None = None
+            ) -> None:
                 log_batch(
                     pool=db_pool,
                     run_id=run_id,
@@ -287,14 +286,12 @@ def _ingest_tables(
                     duration_ms=int((time.perf_counter() - start_time) * 1000),
                     query_sent=query,
                     created_at=now,
-                    error_message=error_message
+                    error_message=error_message,
                 )
 
             try:
                 batch = extract_igdb_data(
-                    url=f"{BASE_IGDB_URL}{Model._endpoint}",
-                    query=query,
-                    timeout=10
+                    url=f"{BASE_IGDB_URL}{Model._endpoint}", query=query, timeout=10
                 )
                 if batch:
                     for record in batch:
@@ -308,7 +305,7 @@ def _ingest_tables(
                         batch=batch,
                         cursor=cursor,
                         offset=offset,
-                        now=now
+                        now=now,
                     )
             except Exception as batch_error:
                 try:
@@ -327,7 +324,7 @@ def _ingest_tables(
                         db_pool,
                         event_id,
                         status="COMPLETED",
-                        records_processed=event_records_count
+                        records_processed=event_records_count,
                     )
                 else:
                     # Standard incremental completion update
@@ -338,17 +335,20 @@ def _ingest_tables(
                         last_id=last_id,
                         layer="RAW",
                         offset_val=0,
-                        run_id=run_id
+                        run_id=run_id,
                     )
                     upsert_fallback_checkpoint(
-                        pool=db_pool, 
+                        pool=db_pool,
                         table_name=Model.__name__,
                         layer="RAW",
-                        fallback_watermark=max_seen)
+                        fallback_watermark=max_seen,
+                    )
                 break
             event_records_count += len(batch)
             batch_max_ts = max(r["updated_at"] for r in batch)
-            batch_max_id_for_ts = max(r["id"] for r in batch if r["updated_at"] == batch_max_ts)
+            batch_max_id_for_ts = max(
+                r["id"] for r in batch if r["updated_at"] == batch_max_ts
+            )
             if batch_max_ts > max_seen:
                 max_seen = batch_max_ts
                 last_id = batch_max_id_for_ts
@@ -360,7 +360,7 @@ def _ingest_tables(
                     db_pool,
                     event_id,
                     status="COMPLETED",
-                    records_processed=event_records_count
+                    records_processed=event_records_count,
                 )
                 break
             if len(batch) < 500:
@@ -369,7 +369,7 @@ def _ingest_tables(
                         db_pool,
                         event_id,
                         status="COMPLETED",
-                        records_processed=event_records_count
+                        records_processed=event_records_count,
                     )
                 else:
                     upsert_checkpoint(
@@ -379,13 +379,13 @@ def _ingest_tables(
                         last_id=last_id,
                         layer="RAW",
                         offset_val=0,
-                        run_id=run_id
+                        run_id=run_id,
                     )
                     upsert_fallback_checkpoint(
-                        pool=db_pool, 
-                        table_name=Model.__name__, 
+                        pool=db_pool,
+                        table_name=Model.__name__,
                         layer="RAW",
-                        fallback_watermark=max_seen
+                        fallback_watermark=max_seen,
                     )
                 break
             # Compute next resume state for progressive pagination
@@ -401,7 +401,7 @@ def _ingest_tables(
                     last_id=last_id,
                     layer="RAW",
                     offset_val=next_offset,
-                    run_id=run_id
+                    run_id=run_id,
                 )
             offset = next_offset
             cursor = next_cursor
@@ -410,14 +410,11 @@ def _ingest_tables(
         msg = f"Unexpected failure ingesting {Model.__name__}: {e}\n{tb}"
         max_len = 1900
         if len(msg) > max_len:
-            msg = msg[:200] + "\n...\n" + msg[-(max_len - 200):]
+            msg = msg[:200] + "\n...\n" + msg[-(max_len - 200) :]
         if is_fallback_event and event_id:
             try:
                 update_fallback_event_status(
-                    db_pool,
-                    event_id,
-                    status="FAILED",
-                    error_message=str(e)
+                    db_pool, event_id, status="FAILED", error_message=str(e)
                 )
             except Exception as status_err:
                 e.add_note(
@@ -426,11 +423,15 @@ def _ingest_tables(
         _send_failure_alert(f"```\n{msg}\n```", AlertLevel.WARNING, e)
         raise
 
+
 # ================================================================
 # 4. MAIN ORCHESTRATOR
 # ================================================================
 
-def do_ingestion(azure_client: DataLakeServiceClient | BlobServiceClient, db_pool: ConnectionPool) -> None:
+
+def do_ingestion(
+    azure_client: DataLakeServiceClient | BlobServiceClient, db_pool: ConnectionPool
+) -> None:
     with fallback_queue_lock(db_pool, "RAW"):
         prepare_fallback_queue(db_pool, "RAW")
         _do_ingestion_locked(azure_client, db_pool)
@@ -459,14 +460,16 @@ def _do_ingestion_locked(
                 azure_client=azure_client,
                 Model=Model,
                 task=task,
-                run_id=run_id
+                run_id=run_id,
             )
 
     # exception
     except Exception as e:
         run_status = "FAILED"
         run_error = str(e)
-        _send_failure_alert(f"Pipeline orchestration run failed: {e}", AlertLevel.ERROR, e)
+        _send_failure_alert(
+            f"Pipeline orchestration run failed: {e}", AlertLevel.ERROR, e
+        )
         raise
     finally:
         complete_ingestion_run(db_pool, run_id, run_status, run_error)

@@ -1,11 +1,12 @@
 import threading
 import unittest
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import call, patch
 
-import main
 import polars as pl
+
+import main
 from src import handle_ingestion as ingestion
 from src.database import analytics
 from src.database.types import AnalyticsTask, RawBatchRef
@@ -32,13 +33,15 @@ class TestIngestionFailures(unittest.TestCase):
             path="IGDB/companies/year=2026/month=12/day=07/100_0.json",
             cursor_value=100,
             offset_value=0,
-            created_at=datetime(2026, 12, 7, tzinfo=timezone.utc),
+            created_at=datetime(2026, 12, 7, tzinfo=UTC),
         )
-        raw_df = pl.DataFrame({
-            "id": [7],
-            "name": ["Studio"],
-            "updated_at": [150],
-        })
+        raw_df = pl.DataFrame(
+            {
+                "id": [7],
+                "name": ["Studio"],
+                "updated_at": [150],
+            }
+        )
         analytics_checkpoint = {"last_batch_id": 0, "current_watermark": 100}
         checkpoint_updates = []
         discovered_batch_ids = []
@@ -90,11 +93,17 @@ class TestIngestionFailures(unittest.TestCase):
             patch.object(analytics, "fallback_queue_lock", return_value=nullcontext()),
             patch.object(analytics, "prepare_fallback_queue"),
             patch.object(analytics, "_get_watermark_dict", side_effect=get_task),
-            patch.object(analytics, "get_unconsumed_raw_batch_refs", side_effect=get_raw_refs),
+            patch.object(
+                analytics, "get_unconsumed_raw_batch_refs", side_effect=get_raw_refs
+            ),
             patch.object(analytics, "download_and_parse_batches", return_value=raw_df),
             patch.object(analytics, "log_data_quality_results"),
-            patch.object(analytics, "upsert_into_postgres", side_effect=load_sql_with_unique_key),
-            patch.object(analytics, "upsert_checkpoint", side_effect=advance_checkpoint),
+            patch.object(
+                analytics, "upsert_into_postgres", side_effect=load_sql_with_unique_key
+            ),
+            patch.object(
+                analytics, "upsert_checkpoint", side_effect=advance_checkpoint
+            ),
             patch.object(analytics, "upsert_fallback_checkpoint"),
             patch.object(analytics, "log_to_discord"),
         ):
@@ -103,7 +112,9 @@ class TestIngestionFailures(unittest.TestCase):
             self.assertEqual(persisted_rows, {})
             self.assertEqual(analytics_checkpoint["last_batch_id"], 0)
 
-            with self.assertRaisesRegex(RuntimeError, "analytics checkpoint unavailable"):
+            with self.assertRaisesRegex(
+                RuntimeError, "analytics checkpoint unavailable"
+            ):
                 run_consumer()
             self.assertEqual(len(persisted_rows), 1)
             self.assertEqual(analytics_checkpoint["last_batch_id"], 0)
@@ -158,13 +169,19 @@ class TestIngestionFailures(unittest.TestCase):
             patch.object(ingestion, "get_recent_schema_hash", return_value=None),
             patch.object(ingestion, "detect_and_log_schema_change"),
             patch.object(ingestion, "extract_igdb_data", return_value=batch),
-            patch.object(ingestion, "_save_raw_batch", side_effect=persist_raw_page) as save_raw,
+            patch.object(
+                ingestion, "_save_raw_batch", side_effect=persist_raw_page
+            ) as save_raw,
             patch.object(ingestion, "log_batch") as log_batch,
-            patch.object(ingestion, "upsert_checkpoint", side_effect=advance_checkpoint),
-            patch.object(ingestion, "upsert_fallback_checkpoint") as fallback_checkpoint,
+            patch.object(
+                ingestion, "upsert_checkpoint", side_effect=advance_checkpoint
+            ),
+            patch.object(
+                ingestion, "upsert_fallback_checkpoint"
+            ) as fallback_checkpoint,
             patch.object(ingestion, "log_to_discord"),
         ):
-            mock_datetime.now.return_value = datetime(2026, 12, 7, tzinfo=timezone.utc)
+            mock_datetime.now.return_value = datetime(2026, 12, 7, tzinfo=UTC)
 
             with self.assertRaisesRegex(RuntimeError, "checkpoint unavailable"):
                 ingestion._ingest_tables(
@@ -286,7 +303,9 @@ class TestIngestionFailures(unittest.TestCase):
             ),
             patch.object(ingestion, "log_batch") as log_batch,
             patch.object(ingestion, "upsert_checkpoint") as upsert_checkpoint,
-            patch.object(ingestion, "upsert_fallback_checkpoint") as upsert_fallback_checkpoint,
+            patch.object(
+                ingestion, "upsert_fallback_checkpoint"
+            ) as upsert_fallback_checkpoint,
             patch.object(ingestion, "log_to_discord"),
         ):
             with self.assertRaisesRegex(OSError, "storage unavailable"):
@@ -332,15 +351,15 @@ class TestIngestionFailures(unittest.TestCase):
                 "log_to_discord",
                 side_effect=RuntimeError("Discord unavailable"),
             ),
+            self.assertRaisesRegex(RuntimeError, "IGDB unavailable") as raised,
         ):
-            with self.assertRaisesRegex(RuntimeError, "IGDB unavailable") as raised:
-                ingestion._ingest_tables(
-                    db_pool=pool,
-                    azure_client=object(),
-                    Model=FakeModel,
-                    task=task,
-                    run_id="run-id",
-                )
+            ingestion._ingest_tables(
+                db_pool=pool,
+                azure_client=object(),
+                Model=FakeModel,
+                task=task,
+                run_id="run-id",
+            )
 
         self.assertIn("Discord unavailable", raised.exception.__notes__[0])
         self.assertEqual(

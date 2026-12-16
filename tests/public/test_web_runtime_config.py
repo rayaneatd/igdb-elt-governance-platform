@@ -70,7 +70,9 @@ class TestWebRuntimeConfig(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "ADMIN_PASSWORD"):
             configure_web_app(app, environment)
 
-    def test_authentication_does_not_fall_back_to_sample_credentials_in_production(self):
+    def test_authentication_does_not_fall_back_to_sample_credentials_in_production(
+        self,
+    ):
         with patch.dict("os.environ", {"ENVIRONMENT": "PROD"}, clear=True):
             self.assertIsNone(authenticate_user("admin", "admin123"))
             self.assertIsNone(authenticate_user("visitor", "visitor123"))

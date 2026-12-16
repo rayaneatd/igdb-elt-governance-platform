@@ -1,19 +1,28 @@
 import random
+from datetime import UTC
+from email.utils import parsedate_to_datetime
+
 import httpx
 import msgspec
-from .auth import TwitchAuth
-from email.utils import parsedate_to_datetime
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
-from src.utils.alerting import log_to_discord, AlertLevel
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
+from src.utils.alerting import AlertLevel, log_to_discord
+
+from .auth import TwitchAuth
 
 # ================================================================
 # Custom exceptions
 # ================================================================
 
+
 class IGDBApiError(Exception):
     """Base exception for all IGDB API errors."""
-    pass
+
 
 class IGDBClientError(IGDBApiError):
     """
@@ -21,7 +30,7 @@ class IGDBClientError(IGDBApiError):
     These are logic/caller errors — retrying will never help.
     Ex: 400 bad query syntax, 401 unauthorized, 404 not found.
     """
-    pass
+
 
 class IGDBRateLimitError(IGDBApiError):
     """
@@ -29,10 +38,12 @@ class IGDBRateLimitError(IGDBApiError):
     Separated from IGDBClientError because 429 IS retryable — we just
     need to wait before retrying (respecting the Retry-After header).
     """
+
     def __init__(self, message: str, retry_after: float | None = None):
         super().__init__(message)
         # retry_after holds the number of seconds the server asks us to wait
         self.retry_after = retry_after
+
 
 class IGDBServerError(IGDBApiError):
     """
@@ -41,19 +52,19 @@ class IGDBServerError(IGDBApiError):
     so they are safe to retry. We raise a real typed exception instead of converting
     to another exception type, which would corrupt logs and monitoring.
     """
-    pass
 
 
 # ================================================================
 # Retry configuration
 # ================================================================
 
+
 def _igdb_wait_strategy(retry_state):
     """
     Custom wait strategy:
     - For 429 errors, respect the Retry-After header if present.
     - For everything else, fall back to exponential backoff with jitter.
-    
+
     Jitter is added even on Retry-After to prevent the thundering herd problem:
     if 50 workers all hit 429 at the same moment, they all receive the same
     Retry-After value and would re-DDoS IGDB simultaneously without it.
@@ -66,7 +77,9 @@ def _igdb_wait_strategy(retry_state):
         return exc.retry_after + random.uniform(0, 1)
 
     # Default: exponential backoff (1s → 2s → 4s → ... capped at 30s) + jitter
-    return wait_exponential(multiplier=1, min=1, max=30)(retry_state) + random.uniform(0, 1)
+    return wait_exponential(multiplier=1, min=1, max=30)(retry_state) + random.uniform(
+        0, 1
+    )
 
 
 # ================================================================
@@ -75,24 +88,24 @@ def _igdb_wait_strategy(retry_state):
 
 twitch_auth = TwitchAuth()
 
+
 @retry(
     # Retry on transient network errors, rate limits (429), and server errors (5xx).
     # IGDBClientError (4xx) is NOT included — those are logic errors, never retry them.
-    retry=retry_if_exception_type((
-        httpx.TimeoutException,
-        httpx.ConnectError,
-        IGDBRateLimitError,
-        IGDBServerError,
-    )),
-
+    retry=retry_if_exception_type(
+        (
+            httpx.TimeoutException,
+            httpx.ConnectError,
+            IGDBRateLimitError,
+            IGDBServerError,
+        )
+    ),
     # Use our custom wait strategy to handle Retry-After on 429
     wait=_igdb_wait_strategy,
-
     # Give up after 4 total attempts (1 original + 3 retries)
     stop=stop_after_attempt(4),
-    
     # If the exception is not one of the retryable exceptions, re-raise it
-    reraise=True
+    reraise=True,
 )
 def extract_igdb_data(url: str, query: str, timeout: int = 10) -> list:
     """
@@ -124,9 +137,9 @@ def extract_igdb_data(url: str, query: str, timeout: int = 10) -> list:
 
     # Credentials resolved at call time to always reflect current environment
     headers = {
-        "Client-ID":     twitch_auth.client_id,
+        "Client-ID": twitch_auth.client_id,
         "Authorization": f"Bearer {twitch_auth.get_access_token()}",
-        "Content-Type":  "text/plain"
+        "Content-Type": "text/plain",
     }
 
     response: httpx.Response | None = None
@@ -164,24 +177,32 @@ def extract_igdb_data(url: str, query: str, timeout: int = 10) -> list:
                     retry_after = float(retry_after_raw)
                 except ValueError:
                     try:
-                        from datetime import datetime, timezone
+                        from datetime import datetime
+
                         target = parsedate_to_datetime(retry_after_raw)
-                        retry_after = max(0.0, (target - datetime.now(timezone.utc)).total_seconds())
+                        retry_after = max(
+                            0.0, (target - datetime.now(UTC)).total_seconds()
+                        )
                     except Exception:
                         retry_after = None
 
             log_to_discord(
                 f"IGDB rate limit hit (429). Retry-After: {retry_after}s",
-                level=AlertLevel.WARNING
+                level=AlertLevel.WARNING,
             )
             raise IGDBRateLimitError(str(e), retry_after=retry_after)
 
         if status >= 500:
-            log_to_discord(f"IGDB server error ({status}): {e}", level=AlertLevel.WARNING)
+            log_to_discord(
+                f"IGDB server error ({status}): {e}", level=AlertLevel.WARNING
+            )
             raise IGDBServerError(str(e))
 
         # 4xx (excluding 429)
-        log_to_discord(f"IGDB client error ({status}): {e} | Body: {response.text}", level=AlertLevel.ERROR)
+        log_to_discord(
+            f"IGDB client error ({status}): {e} | Body: {response.text}",
+            level=AlertLevel.ERROR,
+        )
         raise IGDBClientError(str(e))
 
     except httpx.RequestError as e:

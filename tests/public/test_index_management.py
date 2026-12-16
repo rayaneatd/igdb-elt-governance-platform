@@ -1,8 +1,10 @@
 import unittest
 from unittest.mock import MagicMock
+
 import patito as pt
-from src.igdb.models import BaseIGDBSchema
+
 from src.database.analytics import sync_table_indexes
+from src.igdb.models import BaseIGDBSchema
 
 
 class DummyIndexModel(BaseIGDBSchema):
@@ -27,7 +29,6 @@ class DummyScd2IndexModel(BaseIGDBSchema):
 
 
 class TestIndexManagement(unittest.TestCase):
-
     def test_empty_index_at(self):
         """Verifies that an empty _index_at returns an empty index list."""
         DummyIndexModel._index_at = ()
@@ -47,16 +48,14 @@ class TestIndexManagement(unittest.TestCase):
         """Verifies support for composite tuples mixed with single column indexes."""
         DummyIndexModel._index_at = ("name", ("status", "score"), "slug")
         self.assertEqual(
-            DummyIndexModel.get_indexes(),
-            [("name",), ("status", "score"), ("slug",)]
+            DummyIndexModel.get_indexes(), [("name",), ("status", "score"), ("slug",)]
         )
 
     def test_technical_columns_allowed(self):
         """Verifies that technical columns (_valid_from, _ingested_at, etc.) can be indexed."""
         DummyScd2IndexModel._index_at = ("_valid_from", "title")
         self.assertEqual(
-            DummyScd2IndexModel.get_indexes(),
-            [("_valid_from",), ("title",)]
+            DummyScd2IndexModel.get_indexes(), [("_valid_from",), ("title",)]
         )
 
     def test_invalid_column_name_raises_value_error(self):
@@ -82,7 +81,7 @@ class TestIndexManagement(unittest.TestCase):
         # Very long column combination exceeding 63 characters
         long_cols = (
             "very_long_column_name_that_exceeds_postgres_limit_one",
-            "very_long_column_name_that_exceeds_postgres_limit_two"
+            "very_long_column_name_that_exceeds_postgres_limit_two",
         )
         long_name = DummyIndexModel.get_index_name(long_cols)
         self.assertLessEqual(len(long_name), 63)
@@ -95,8 +94,13 @@ class TestIndexManagement(unittest.TestCase):
         DummyIndexModel._index_at = ("name", ("status", "score"))
         query = DummyIndexModel.build_pg_query()
 
-        self.assertIn('CREATE INDEX IF NOT EXISTS idx_dummy_name ON dummy ("name");', query)
-        self.assertIn('CREATE INDEX IF NOT EXISTS idx_dummy_status_score ON dummy ("status", "score");', query)
+        self.assertIn(
+            'CREATE INDEX IF NOT EXISTS idx_dummy_name ON dummy ("name");', query
+        )
+        self.assertIn(
+            'CREATE INDEX IF NOT EXISTS idx_dummy_status_score ON dummy ("status", "score");',
+            query,
+        )
 
     def test_sync_table_indexes_creates_and_drops_correctly(self):
         """
@@ -108,11 +112,13 @@ class TestIndexManagement(unittest.TestCase):
         mock_pool = MagicMock()
         existing_in_db = [("idx_dummy_name",), ("idx_dummy_old_col",)]
 
-        with unittest.mock.patch("src.database.analytics.execute_sql_from_string") as mock_exec:
+        with unittest.mock.patch(
+            "src.database.analytics.execute_sql_from_string"
+        ) as mock_exec:
             mock_exec.side_effect = [
                 existing_in_db,  # Result of SELECT query
-                None,            # DROP INDEX idx_dummy_old_col
-                None,            # CREATE INDEX idx_dummy_slug
+                None,  # DROP INDEX idx_dummy_old_col
+                None,  # CREATE INDEX idx_dummy_slug
             ]
 
             sync_table_indexes(mock_pool, DummyIndexModel)
@@ -128,14 +134,14 @@ class TestIndexManagement(unittest.TestCase):
             drop_call = calls[1]
             self.assertEqual(
                 drop_call.kwargs["query"],
-                'DROP INDEX IF EXISTS "public"."idx_dummy_old_col";'
+                'DROP INDEX IF EXISTS "public"."idx_dummy_old_col";',
             )
 
             # 3. CREATE missing
             create_call = calls[2]
             self.assertEqual(
                 create_call.kwargs["query"],
-                'CREATE INDEX IF NOT EXISTS idx_dummy_slug ON "public"."dummy" ("slug");'
+                'CREATE INDEX IF NOT EXISTS idx_dummy_slug ON "public"."dummy" ("slug");',
             )
 
 

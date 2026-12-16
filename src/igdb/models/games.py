@@ -1,8 +1,9 @@
 # third party
-from sqlalchemy import false
 import patito as pt
+
 # local
 from .BASE import BaseIGDBSchema
+
 
 # 1. Endpoint: /games
 class GameSchema(BaseIGDBSchema):
@@ -60,4 +61,3 @@ class GameSchema(BaseIGDBSchema):
     version_parent: int | None = None
     version_title: str | None = None
     checksum: str | None = None
-
