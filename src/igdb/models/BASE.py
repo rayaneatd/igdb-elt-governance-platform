@@ -97,10 +97,7 @@ class BaseIGDBSchema(pt.Model):
         if last.endswith("ies"):
             last = last[:-3] + "y"  # companies -> company
         elif (
-            last.endswith("ses")
-            or last.endswith("xes")
-            or last.endswith("ches")
-            or last.endswith("shes")
+            last.endswith(("ses", "xes", "ches", "shes"))
         ):
             last = last[:-2]  # statuses -> status, genres -> genre? no
 
@@ -300,10 +297,10 @@ class BaseIGDBSchema(pt.Model):
                     ]
                 else:
                     m2m_tables_dict[m2m_table_name] = [
-                        f"CREATE TABLE IF NOT EXISTS {m2m_table_name} (\n"
+                        (f"CREATE TABLE IF NOT EXISTS {m2m_table_name} (\n"
                         f"  {singular_base}_id BIGINT REFERENCES {table_name}(id),\n"
                         f"  {singular_rel}_id {inner_pg},\n"
-                        f"  PRIMARY KEY ({singular_base}_id, {singular_rel}_id)\n);",
+                        f"  PRIMARY KEY ({singular_base}_id, {singular_rel}_id)\n);"),
                         f"CREATE INDEX IF NOT EXISTS idx_{m2m_table_name}_{singular_rel}_id ON {m2m_table_name} ({singular_rel}_id);",
                     ]
                 continue

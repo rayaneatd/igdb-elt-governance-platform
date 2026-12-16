@@ -47,7 +47,6 @@ class TestIngestionFailures(unittest.TestCase):
         discovered_batch_ids = []
         persisted_rows = {}
         sql_load_attempts = 0
-        run_statuses = []
 
         def get_task(_pool):
             return {
