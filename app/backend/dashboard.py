@@ -1,7 +1,9 @@
+import logging
 import threading
 import time
 from typing import Any
 
+from psycopg import Error as PsycopgError
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -9,6 +11,7 @@ from psycopg_pool import ConnectionPool
 _CACHE_STORE: dict[str, tuple[float, Any]] = {}
 _CACHE_LOCK = threading.Lock()
 DEFAULT_CACHE_TTL = 180.0  # 3 minutes
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Date sanity guard
@@ -124,7 +127,8 @@ def get_market_kpis(
 
         _set_cached(cache_key, default_result)
         return default_result
-    except Exception:
+    except PsycopgError:
+        logger.exception("Failed to load market KPIs from PostgreSQL")
         return default_result
 
 
@@ -156,7 +160,8 @@ def get_genres_distribution(
                 results = [dict(r) for r in cur.fetchall()]
                 _set_cached(cache_key, results)
                 return results
-    except Exception:
+    except PsycopgError:
+        logger.exception("Failed to load genre distribution from PostgreSQL")
         return []
 
 
@@ -188,7 +193,8 @@ def get_platforms_distribution(
                 results = [dict(r) for r in cur.fetchall()]
                 _set_cached(cache_key, results)
                 return results
-    except Exception:
+    except PsycopgError:
+        logger.exception("Failed to load platform distribution from PostgreSQL")
         return []
 
 
@@ -220,7 +226,8 @@ def get_releases_timeline(
                 results = [dict(r) for r in cur.fetchall()]
                 _set_cached(cache_key, results)
                 return results
-    except Exception:
+    except PsycopgError:
+        logger.exception("Failed to load release timeline from PostgreSQL")
         return []
 
 
@@ -252,7 +259,8 @@ def get_top_rated_games(
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(query, (min_ratings, limit))
                 return [dict(r) for r in cur.fetchall()]
-    except Exception:
+    except PsycopgError:
+        logger.exception("Failed to load top-rated games from PostgreSQL")
         return []
 
 
@@ -282,8 +290,8 @@ def get_lookup_maps(pool: ConnectionPool) -> tuple[dict[int, str], dict[int, str
 
         _set_cached("genres_map", genres_map)
         _set_cached("platforms_map", platforms_map)
-    except Exception:
-        pass
+    except PsycopgError:
+        logger.exception("Failed to load genre and platform lookup maps from PostgreSQL")
 
     return genres_map, platforms_map
 
@@ -373,5 +381,6 @@ def search_games_explorer(
                     "offset": offset,
                     "items": raw_rows,
                 }
-    except Exception:
+    except PsycopgError:
+        logger.exception("Failed to search games in PostgreSQL")
         return {"total": 0, "limit": limit, "offset": offset, "items": []}

@@ -2,6 +2,8 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from psycopg import Error as PsycopgError
+
 from src.database import cleanup_orphan_runs, execute_sql_from_file
 from src.database.analytics import consume_batches_to_postgres
 from src.database.auth import init_database_engine
@@ -62,7 +64,7 @@ def run_full_pipeline(datalake_client=None, db_pool=None):
             os.path.dirname(__file__), "src", "database", "models", "log_schemas.sql"
         )
         execute_sql_from_file(pool, ddl_path)
-    except Exception as e:
+    except (OSError, PsycopgError) as e:
         log_to_discord(
             f"Critical error applying database migrations: {e}", level=AlertLevel.ERROR
         )

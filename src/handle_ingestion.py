@@ -45,7 +45,7 @@ bucket = TokenBucket(capacity=4, fill_rate=4)  # 4 req/s
 def _send_failure_alert(message: str, level: AlertLevel, error: Exception) -> None:
     try:
         log_to_discord(message, level=level)
-    except Exception as alert_error:
+    except Exception as alert_error:  # noqa: BLE001 - alert failure must not mask the original error
         error.add_note(f"Failed to send Discord alert: {alert_error}")
 
 
@@ -185,10 +185,11 @@ def detect_and_log_schema_change(
             )
 
             # TODO: add a fallback event for the past until the change, once it's done also btw update the fallback event layer to analytics, recycling is peak
-    except Exception as schema_err:
-        log_to_discord(
+    except Exception as schema_err:  # noqa: BLE001 - schema logging must not block ingestion
+        _send_failure_alert(
             f"Schema change detection failed for table {Model.__name__}: {schema_err}",
             AlertLevel.ERROR,
+            schema_err,
         )
 
 
@@ -307,10 +308,10 @@ def _ingest_tables(
                         offset=offset,
                         now=now,
                     )
-            except Exception as batch_error:
+            except Exception as batch_error:  # noqa: BLE001 - log every failed batch, then re-raise
                 try:
                     record_batch_attempt("FAILED", str(batch_error))
-                except Exception as logging_error:
+                except Exception as logging_error:  # noqa: BLE001 - preserve the original batch error
                     batch_error.add_note(
                         f"Failed to record RAW batch failure: {logging_error}"
                     )
@@ -416,7 +417,7 @@ def _ingest_tables(
                 update_fallback_event_status(
                     db_pool, event_id, status="FAILED", error_message=str(e)
                 )
-            except Exception as status_err:
+            except Exception as status_err:  # noqa: BLE001 - preserve the original ingestion error
                 e.add_note(
                     f"Failed to mark fallback event {event_id} as FAILED: {status_err}"
                 )

@@ -183,7 +183,7 @@ def extract_igdb_data(url: str, query: str, timeout: int = 10) -> list:
                         retry_after = max(
                             0.0, (target - datetime.now(UTC)).total_seconds()
                         )
-                    except Exception:
+                    except (OverflowError, TypeError, ValueError):
                         retry_after = None
 
             log_to_discord(

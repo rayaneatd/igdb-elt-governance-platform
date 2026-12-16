@@ -1,10 +1,13 @@
 import json
+import logging
 from typing import Any
 
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from src.igdb.models import BaseIGDBSchema
+
+logger = logging.getLogger(__name__)
 
 
 def get_registered_tables() -> list[str]:
@@ -150,7 +153,11 @@ def get_schema_drifts(pool: ConnectionPool) -> list[dict[str, Any]]:
                 if isinstance(changes, str):
                     try:
                         changes = json.loads(changes)
-                    except Exception:
+                    except json.JSONDecodeError:
+                        logger.warning(
+                            "Invalid changed_columns JSON in schema history entry %s",
+                            item.get("id"),
+                        )
                         changes = {}
 
                 added = changes.get("added", [])

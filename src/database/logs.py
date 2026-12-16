@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from typing import Literal
 
@@ -10,6 +11,8 @@ from src.utils.types import ChangedColumns
 
 from .core import _execute
 from .types import DataQualityResult, RawBatchRef, TableCheckpoint
+
+logger = logging.getLogger(__name__)
 
 # ================================================================
 # INGESTION
@@ -256,7 +259,10 @@ def get_recent_columns_snapshot(
 
         try:
             return msgspec.json.decode(raw, type=dict[str, str])  # pyrefly: ignore
-        except Exception:
+        except msgspec.DecodeError:
+            logger.exception(
+                "Failed to decode columns snapshot for table %s", table_name
+            )
             log_to_discord(
                 f"Failed to decode columns snapshot for table {table_name}",
                 AlertLevel.WARNING,

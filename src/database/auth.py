@@ -1,3 +1,4 @@
+from psycopg import Error as PsycopgError
 from psycopg_pool import ConnectionPool
 
 from src.config import (
@@ -68,6 +69,6 @@ def init_database_engine() -> ConnectionPool | None:
             raise ValueError("Invalid environment")
 
         return pool
-    except Exception as e:
+    except PsycopgError as e:
         log_to_discord(f"Error: {e}", level=AlertLevel.ERROR)
         return None
