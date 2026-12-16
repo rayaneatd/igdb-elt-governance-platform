@@ -74,56 +74,55 @@ def get_market_kpis(
     }
 
     try:
-        with pool.connection() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                # 1. Main games statistics
-                cur.execute("""
-                    SELECT 
-                        COUNT(*) AS total_games,
-                        COUNT(rating) AS rated_games,
-                        ROUND(AVG(rating)::numeric, 1) AS avg_user_rating,
-                        ROUND(AVG(aggregated_rating)::numeric, 1) AS avg_critic_rating
-                    FROM public.games_scd2
-                    WHERE _is_current = TRUE;
-                """)
-                row = cur.fetchone()
-                if row:
-                    default_result.update(
-                        {
-                            "total_games": int(row.get("total_games") or 0),
-                            "rated_games": int(row.get("rated_games") or 0),
-                            "avg_user_rating": float(row["avg_user_rating"])
-                            if row.get("avg_user_rating") is not None
-                            else None,
-                            "avg_critic_rating": float(row["avg_critic_rating"])
-                            if row.get("avg_critic_rating") is not None
-                            else None,
-                        }
-                    )
+        with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            # 1. Main games statistics
+            cur.execute("""
+                SELECT
+                    COUNT(*) AS total_games,
+                    COUNT(rating) AS rated_games,
+                    ROUND(AVG(rating)::numeric, 1) AS avg_user_rating,
+                    ROUND(AVG(aggregated_rating)::numeric, 1) AS avg_critic_rating
+                FROM public.games_scd2
+                WHERE _is_current = TRUE;
+            """)
+            row = cur.fetchone()
+            if row:
+                default_result.update(
+                    {
+                        "total_games": int(row.get("total_games") or 0),
+                        "rated_games": int(row.get("rated_games") or 0),
+                        "avg_user_rating": float(row["avg_user_rating"])
+                        if row.get("avg_user_rating") is not None
+                        else None,
+                        "avg_critic_rating": float(row["avg_critic_rating"])
+                        if row.get("avg_critic_rating") is not None
+                        else None,
+                    }
+                )
 
-                # 2. Total genres and platforms
-                cur.execute("SELECT COUNT(*) AS cnt FROM public.genres;")
-                g_row = cur.fetchone()
-                if g_row:
-                    default_result["total_genres"] = int(g_row.get("cnt") or 0)
+            # 2. Total genres and platforms
+            cur.execute("SELECT COUNT(*) AS cnt FROM public.genres;")
+            g_row = cur.fetchone()
+            if g_row:
+                default_result["total_genres"] = int(g_row.get("cnt") or 0)
 
-                cur.execute("SELECT COUNT(*) AS cnt FROM public.platforms;")
-                p_row = cur.fetchone()
-                if p_row:
-                    default_result["total_platforms"] = int(p_row.get("cnt") or 0)
+            cur.execute("SELECT COUNT(*) AS cnt FROM public.platforms;")
+            p_row = cur.fetchone()
+            if p_row:
+                default_result["total_platforms"] = int(p_row.get("cnt") or 0)
 
-                # 3. Peak release year (only validated timestamps)
-                cur.execute(f"""
-                    SELECT EXTRACT(YEAR FROM TO_TIMESTAMP(first_release_date))::INT AS yr, COUNT(*) AS cnt
-                    FROM public.games_scd2
-                    WHERE _is_current = TRUE AND {_DATE_GUARD_SQL}
-                    GROUP BY yr
-                    ORDER BY cnt DESC
-                    LIMIT 1;
-                """)
-                yr_row = cur.fetchone()
-                if yr_row and yr_row.get("yr"):
-                    default_result["top_release_year"] = int(yr_row["yr"])
+            # 3. Peak release year (only validated timestamps)
+            cur.execute(f"""
+                SELECT EXTRACT(YEAR FROM TO_TIMESTAMP(first_release_date))::INT AS yr, COUNT(*) AS cnt
+                FROM public.games_scd2
+                WHERE _is_current = TRUE AND {_DATE_GUARD_SQL}
+                GROUP BY yr
+                ORDER BY cnt DESC
+                LIMIT 1;
+            """)
+            yr_row = cur.fetchone()
+            if yr_row and yr_row.get("yr"):
+                default_result["top_release_year"] = int(yr_row["yr"])
 
         _set_cached(cache_key, default_result)
         return default_result
@@ -154,12 +153,11 @@ def get_genres_distribution(
         LIMIT %s;
     """
     try:
-        with pool.connection() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(query, (limit,))
-                results = [dict(r) for r in cur.fetchall()]
-                _set_cached(cache_key, results)
-                return results
+        with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(query, (limit,))
+            results = [dict(r) for r in cur.fetchall()]
+            _set_cached(cache_key, results)
+            return results
     except PsycopgError:
         logger.exception("Failed to load genre distribution from PostgreSQL")
         return []
@@ -187,12 +185,11 @@ def get_platforms_distribution(
         LIMIT %s;
     """
     try:
-        with pool.connection() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(query, (limit,))
-                results = [dict(r) for r in cur.fetchall()]
-                _set_cached(cache_key, results)
-                return results
+        with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(query, (limit,))
+            results = [dict(r) for r in cur.fetchall()]
+            _set_cached(cache_key, results)
+            return results
     except PsycopgError:
         logger.exception("Failed to load platform distribution from PostgreSQL")
         return []
@@ -220,12 +217,11 @@ def get_releases_timeline(
         ORDER BY year ASC;
     """
     try:
-        with pool.connection() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(query)
-                results = [dict(r) for r in cur.fetchall()]
-                _set_cached(cache_key, results)
-                return results
+        with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(query)
+            results = [dict(r) for r in cur.fetchall()]
+            _set_cached(cache_key, results)
+            return results
     except PsycopgError:
         logger.exception("Failed to load release timeline from PostgreSQL")
         return []
@@ -255,10 +251,9 @@ def get_top_rated_games(
         LIMIT %s;
     """
     try:
-        with pool.connection() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(query, (min_ratings, limit))
-                return [dict(r) for r in cur.fetchall()]
+        with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(query, (min_ratings, limit))
+            return [dict(r) for r in cur.fetchall()]
     except PsycopgError:
         logger.exception("Failed to load top-rated games from PostgreSQL")
         return []
@@ -278,15 +273,14 @@ def get_lookup_maps(pool: ConnectionPool) -> tuple[dict[int, str], dict[int, str
     platforms_map = {}
 
     try:
-        with pool.connection() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute("SELECT id, name FROM public.genres;")
-                for r in cur.fetchall():
-                    genres_map[r["id"]] = r["name"]
+        with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT id, name FROM public.genres;")
+            for r in cur.fetchall():
+                genres_map[r["id"]] = r["name"]
 
-                cur.execute("SELECT id, name FROM public.platforms;")
-                for r in cur.fetchall():
-                    platforms_map[r["id"]] = r["name"]
+            cur.execute("SELECT id, name FROM public.platforms;")
+            for r in cur.fetchall():
+                platforms_map[r["id"]] = r["name"]
 
         _set_cached("genres_map", genres_map)
         _set_cached("platforms_map", platforms_map)
@@ -355,32 +349,31 @@ def search_games_explorer(
     """
 
     try:
-        with pool.connection() as conn:
-            with conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(count_query, params)
-                c_row = cur.fetchone()
-                total_count = int(c_row["total"]) if c_row else 0
+        with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(count_query, params)
+            c_row = cur.fetchone()
+            total_count = int(c_row["total"]) if c_row else 0
 
-                cur.execute(data_query, params + [limit, offset])
-                raw_rows = [dict(r) for r in cur.fetchall()]
+            cur.execute(data_query, params + [limit, offset])
+            raw_rows = [dict(r) for r in cur.fetchall()]
 
-                # Resolve human-readable genre and platform names
-                for r in raw_rows:
-                    g_ids = r.get("genres") or []
-                    p_ids = r.get("platforms") or []
-                    r["genre_names"] = [
-                        genres_map[gid] for gid in g_ids if gid in genres_map
-                    ]
-                    r["platform_names"] = [
-                        platforms_map[pid] for pid in p_ids if pid in platforms_map
-                    ]
+            # Resolve human-readable genre and platform names
+            for r in raw_rows:
+                g_ids = r.get("genres") or []
+                p_ids = r.get("platforms") or []
+                r["genre_names"] = [
+                    genres_map[gid] for gid in g_ids if gid in genres_map
+                ]
+                r["platform_names"] = [
+                    platforms_map[pid] for pid in p_ids if pid in platforms_map
+                ]
 
-                return {
-                    "total": total_count,
-                    "limit": limit,
-                    "offset": offset,
-                    "items": raw_rows,
-                }
+            return {
+                "total": total_count,
+                "limit": limit,
+                "offset": offset,
+                "items": raw_rows,
+            }
     except PsycopgError:
         logger.exception("Failed to search games in PostgreSQL")
         return {"total": 0, "limit": limit, "offset": offset, "items": []}

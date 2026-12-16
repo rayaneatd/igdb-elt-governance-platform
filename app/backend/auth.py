@@ -38,14 +38,16 @@ def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
     viewer_password = os.getenv("VIEWER_PASSWORD", "")
 
     # Check Admin credentials
-    if secrets.compare_digest(username_clean.lower(), admin_username.lower()):
-        if _verify_credential(password, admin_password):
-            return {"username": admin_username, "role": "ADMIN"}
+    if secrets.compare_digest(
+        username_clean.lower(), admin_username.lower()
+    ) and _verify_credential(password, admin_password):
+        return {"username": admin_username, "role": "ADMIN"}
 
     # Check Viewer credentials
-    if secrets.compare_digest(username_clean.lower(), viewer_username.lower()):
-        if _verify_credential(password, viewer_password):
-            return {"username": viewer_username, "role": "VIEWER"}
+    if secrets.compare_digest(
+        username_clean.lower(), viewer_username.lower()
+    ) and _verify_credential(password, viewer_password):
+        return {"username": viewer_username, "role": "VIEWER"}
 
     return None
 

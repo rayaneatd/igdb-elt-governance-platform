@@ -273,7 +273,15 @@ def _ingest_tables(
             now = datetime.now(UTC)
 
             def record_batch_attempt(
-                status: str, error_message: str | None = None
+                status: str,
+                records: list[dict],
+                error_message: str | None = None,
+                *,
+                batch_cursor: int = cursor,
+                batch_offset: int = offset,
+                batch_start_time: float = start_time,
+                batch_query: str = query,
+                batch_created_at: datetime = now,
             ) -> None:
                 log_batch(
                     pool=db_pool,
@@ -281,12 +289,14 @@ def _ingest_tables(
                     table_name=Model.__name__,
                     layer="RAW",
                     status=status,
-                    cursor_value=cursor,
-                    offset_value=offset,
-                    records_count=len(batch),
-                    duration_ms=int((time.perf_counter() - start_time) * 1000),
-                    query_sent=query,
-                    created_at=now,
+                    cursor_value=batch_cursor,
+                    offset_value=batch_offset,
+                    records_count=len(records),
+                    duration_ms=int(
+                        (time.perf_counter() - batch_start_time) * 1000
+                    ),
+                    query_sent=batch_query,
+                    created_at=batch_created_at,
                     error_message=error_message,
                 )
 
@@ -308,16 +318,16 @@ def _ingest_tables(
                         offset=offset,
                         now=now,
                     )
-            except Exception as batch_error:  # noqa: BLE001 - log every failed batch, then re-raise
+            except Exception as batch_error:
                 try:
-                    record_batch_attempt("FAILED", str(batch_error))
+                    record_batch_attempt("FAILED", batch, str(batch_error))
                 except Exception as logging_error:  # noqa: BLE001 - preserve the original batch error
                     batch_error.add_note(
                         f"Failed to record RAW batch failure: {logging_error}"
                     )
                 raise
             else:
-                record_batch_attempt("SUCCESS" if batch else "EMPTY")
+                record_batch_attempt("SUCCESS" if batch else "EMPTY", batch)
 
             if not batch:
                 if is_fallback_event and event_id:

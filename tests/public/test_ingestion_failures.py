@@ -306,15 +306,15 @@ class TestIngestionFailures(unittest.TestCase):
                 ingestion, "upsert_fallback_checkpoint"
             ) as upsert_fallback_checkpoint,
             patch.object(ingestion, "log_to_discord"),
+            self.assertRaisesRegex(OSError, "storage unavailable"),
         ):
-            with self.assertRaisesRegex(OSError, "storage unavailable"):
-                ingestion._ingest_tables(
-                    db_pool=object(),
-                    azure_client=object(),
-                    Model=FakeModel,
-                    task=task,
-                    run_id="run-id",
-                )
+            ingestion._ingest_tables(
+                db_pool=object(),
+                azure_client=object(),
+                Model=FakeModel,
+                task=task,
+                run_id="run-id",
+            )
 
         self.assertEqual(log_batch.call_args.kwargs["status"], "FAILED")
         self.assertEqual(
@@ -400,9 +400,9 @@ class TestIngestionFailures(unittest.TestCase):
             ),
             patch.object(ingestion, "complete_ingestion_run") as complete_run,
             patch.object(ingestion, "log_to_discord"),
+            self.assertRaisesRegex(RuntimeError, "table failed"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "table failed"):
-                ingestion.do_ingestion(azure_client=object(), db_pool=pool)
+            ingestion.do_ingestion(azure_client=object(), db_pool=pool)
 
         complete_run.assert_called_once()
         self.assertEqual(complete_run.call_args.args[0], pool)
@@ -411,9 +411,11 @@ class TestIngestionFailures(unittest.TestCase):
 
     def test_raw_worker_propagates_error_and_signals_completion(self):
         finished_event = threading.Event()
-        with patch.object(main, "do_ingestion", side_effect=RuntimeError("raw failed")):
-            with self.assertRaisesRegex(RuntimeError, "raw failed"):
-                main._run_raw_worker(object(), object(), finished_event)
+        with (
+            patch.object(main, "do_ingestion", side_effect=RuntimeError("raw failed")),
+            self.assertRaisesRegex(RuntimeError, "raw failed"),
+        ):
+            main._run_raw_worker(object(), object(), finished_event)
 
         self.assertTrue(finished_event.is_set())
 

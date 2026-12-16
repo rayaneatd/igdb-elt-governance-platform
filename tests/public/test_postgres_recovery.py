@@ -217,13 +217,12 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
 
     def test_fallback_queue_lock_serializes_workers(self):
         lock_name = "fallback-queue:RAW"
-        with fallback_queue_lock(self.pool, "RAW"):
-            with self.pool.connection() as conn:
-                acquired = conn.execute(
-                    "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
-                    (lock_name,),
-                ).fetchone()[0]
-                self.assertFalse(acquired)
+        with fallback_queue_lock(self.pool, "RAW"), self.pool.connection() as conn:
+            acquired = conn.execute(
+                "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
+                (lock_name,),
+            ).fetchone()[0]
+            self.assertFalse(acquired)
 
         with self.pool.connection() as conn:
             acquired = conn.execute(
@@ -366,22 +365,24 @@ class TestPostgresAnalyticsRecovery(unittest.TestCase):
             }
         )
 
-        with patch.object(analytics, "log_to_discord"):
-            with self.assertRaisesRegex(ValueError, "DQ checks failed"):
-                analytics.load_table_dataframe_to_postgres(
-                    db_pool=self.pool,
-                    Model=self.model,
-                    task=AnalyticsTask(
-                        start_watermark=100,
-                        end_watermark=None,
-                        is_fallback=False,
-                        event_id=None,
-                        last_batch_id=0,
-                    ),
-                    raw_df=invalid_df,
-                    run_id=run_id,
-                    max_batch_id=self.batch_ref.batch_id,
-                )
+        with (
+            patch.object(analytics, "log_to_discord"),
+            self.assertRaisesRegex(ValueError, "DQ checks failed"),
+        ):
+            analytics.load_table_dataframe_to_postgres(
+                db_pool=self.pool,
+                Model=self.model,
+                task=AnalyticsTask(
+                    start_watermark=100,
+                    end_watermark=None,
+                    is_fallback=False,
+                    event_id=None,
+                    last_batch_id=0,
+                ),
+                raw_df=invalid_df,
+                run_id=run_id,
+                max_batch_id=self.batch_ref.batch_id,
+            )
 
         with self.pool.connection() as conn:
             results = conn.execute(

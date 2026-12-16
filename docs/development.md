@@ -62,9 +62,10 @@ Gunicorn requires a Unix-like host; the existing `uv run python app/server.py` c
 
 ## Tests
 
-The regular suite uses `unittest` and does not require the live IGDB API:
+Run Ruff and the regular `unittest` suite locally. Neither requires the live IGDB API:
 
 ```powershell
+uv run ruff check
 uv run python -m unittest discover -s tests/public -v
 ```
 
@@ -82,7 +83,7 @@ finally {
 
 Do not point these integration tests at production. They are guarded in code to accept only a local DEV PostgreSQL target.
 
-GitHub Actions runs the public suite and the opt-in PostgreSQL recovery tests on pushes and pull requests, using PostgreSQL 18.7 and the locked dependencies from `uv.lock`.
+GitHub Actions runs Ruff, the public suite, and the opt-in PostgreSQL recovery tests on pushes and pull requests, using PostgreSQL 18.7 and the locked dependencies from `uv.lock`.
 
 ## Adding or changing an IGDB entity
 

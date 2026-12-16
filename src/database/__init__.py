@@ -47,3 +47,33 @@ from .logs import (
     upsert_checkpoint,
 )
 from .types import AnalyticsTask, FallbackEvent, RawBatchRef, TableCheckpoint
+
+__all__ = [
+    "AnalyticsTask",
+    "FallbackEvent",
+    "RawBatchRef",
+    "TableCheckpoint",
+    "cleanup_orphan_runs",
+    "complete_ingestion_run",
+    "consume_batches_to_postgres",
+    "execute_sql_from_file",
+    "execute_sql_from_string",
+    "fallback_queue_lock",
+    "get_checkpoints",
+    "get_pending_fallback_events",
+    "get_recent_columns_snapshot",
+    "get_recent_schema_hash",
+    "get_unconsumed_raw_batch_refs",
+    "get_unconsumed_raw_batches",
+    "ingest_batches_to_postgres",
+    "init_database_engine",
+    "log_batch",
+    "log_schema_change",
+    "prepare_fallback_queue",
+    "read_from_db",
+    "start_ingestion_run",
+    "update_fallback_event_status",
+    "update_into_db",
+    "upsert_checkpoint",
+    "upsert_fallback_checkpoint",
+]

@@ -19,7 +19,7 @@ from src.utils.types import _LIST_RE, PY_TO_PL_STR, PY_TO_SQL
 # ================================================================
 
 # we can modify the version of the API by changing this variable
-#! NEVER PUT A SLASH AT THE END OF THE URL
+# Never put a slash at the end of the URL.
 BASE_IGDB_URL = "https://api.igdb.com/v4"
 
 # 1577836800 means we start in the year 2020
@@ -199,7 +199,7 @@ class BaseIGDBSchema(pt.Model):
         cls,
         last_update_value: int = 0,
         filters: str = "",
-        sort: str = "updated_at asc",  #! MULTI SORTING IS NOT SUPPORTED BY IGDB API
+        sort: str = "updated_at asc",  # IGDB API doesn't support multiple sort fields.
         limit: int = 500,
         offset: int = 0,
     ) -> str:
@@ -353,7 +353,8 @@ class BaseIGDBSchema(pt.Model):
             A list of column tuples representing each index to create.
 
         Raises:
-            ValueError: If an index element is invalid or references an unmapped column.
+            TypeError: If the index specification contains a value of an unsupported type.
+            ValueError: If an index references a field outside the model schema.
         """
         raw_indexes = getattr(cls, "_index_at", ())
         if not raw_indexes:
@@ -364,7 +365,7 @@ class BaseIGDBSchema(pt.Model):
         elif isinstance(raw_indexes, (list, tuple)):
             raw_list = list(raw_indexes)
         else:
-            raise ValueError(
+            raise TypeError(
                 f"Invalid _index_at specification in {cls.__name__}: expected str or sequence, got {type(raw_indexes).__name__}"
             )
 
@@ -381,7 +382,7 @@ class BaseIGDBSchema(pt.Model):
                     continue
                 cols = tuple(str(c) for c in item)
             else:
-                raise ValueError(
+                raise TypeError(
                     f"Invalid index element {item!r} in {cls.__name__}._index_at: expected str or sequence of str"
                 )
 

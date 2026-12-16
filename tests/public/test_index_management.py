@@ -68,7 +68,7 @@ class TestIndexManagement(unittest.TestCase):
     def test_invalid_index_element_type_raises_value_error(self):
         """Verifies that invalid types within _index_at raise ValueError."""
         DummyIndexModel._index_at = (123,)  # type: ignore[assignment]
-        with self.assertRaises(ValueError):
+        with self.assertRaises(TypeError):
             DummyIndexModel.get_indexes()
 
     def test_index_name_formatting_and_length_limit(self):

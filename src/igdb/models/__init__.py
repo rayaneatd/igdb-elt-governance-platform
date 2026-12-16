@@ -15,6 +15,7 @@ from .platforms import PlatformSchema
 from .release_dates import ReleaseDateSchema
 
 __all__ = [
+    "BASE_IGDB_URL",
     "BaseIGDBSchema",
     "CompanySchema",
     "GameSchema",
