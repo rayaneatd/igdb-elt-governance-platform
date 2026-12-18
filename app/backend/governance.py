@@ -5,14 +5,14 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from src.igdb.models import BaseIGDBSchema
+from src.igdb.model_names import MODEL_NAMES
 
 logger = logging.getLogger(__name__)
 
 
 def get_registered_tables() -> list[str]:
     """Returns the names of all registered IGDB model classes."""
-    return sorted([cls.__name__ for cls in BaseIGDBSchema.__subclasses__()])
+    return list(MODEL_NAMES)
 
 
 def get_dashboard_stats(pool: ConnectionPool) -> dict[str, Any]:

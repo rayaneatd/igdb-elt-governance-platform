@@ -1,0 +1,17 @@
+.env
+.env.*
+.git
+.venv
+__pycache__
+.pytest_cache
+.ruff_cache
+*.py[cod]
+*.log
+tests
+docs
+.vscode
+docker-compose.yml
+deploy.ps1
+deploy.sh
+notes perso.txt
+__azurite*

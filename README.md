@@ -35,6 +35,17 @@ Run the public suite:
 uv run python -m unittest discover -s tests/public -v
 ```
 
+## Container images
+
+The project has separate pipeline and dashboard images. Build them from the repository root:
+
+```powershell
+docker build -f Dockerfile.pipeline -t azure-market-insights-elt-pipeline .
+docker build -f Dockerfile.web -t azure-market-insights-elt-web .
+```
+
+The web image starts Gunicorn on port 8000; the pipeline image runs one pipeline execution and exits. Configure runtime settings through environment variables rather than baking `.env` files into images. GitHub Actions builds both images on pull requests and publishes them to GHCR on pushes to `main`, version tags (`v*`), and manual runs. Pull requests validate builds but do not publish.
+
 The PostgreSQL recovery tests are opt-in and require a local DEV PostgreSQL database. They apply the operational schema and create and clean up uniquely named test objects:
 
 ```powershell

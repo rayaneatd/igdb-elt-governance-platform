@@ -2,7 +2,7 @@
 
 ## Scope
 
-The repository contains a local ELT pipeline and a Flask dashboard. The dashboard reads the PostgreSQL analytics and operational tables; it is started separately from the ELT pipeline. The current local stack uses PostgreSQL and Azurite through Docker Compose, publishing their ports only on loopback. Although the code has an ADLS Gen2 client path, Azure deployment has not been completed or verified.
+The repository contains a local ELT pipeline and a Flask dashboard. The dashboard reads the PostgreSQL analytics and operational tables; it is started separately from the ELT pipeline. The current local stack uses PostgreSQL and Azurite through Docker Compose, publishing their ports only on loopback. Separate pipeline and web container images are defined, and GitHub Actions builds and publishes them to GHCR. Azure deployment has not been completed or verified.
 
 ## Runtime flow
 
@@ -80,4 +80,4 @@ The exact operational DDL is in `src/database/models/log_schemas.sql`.
 
 In DEV, `src/datalake/service_client.py` creates an Azurite `BlobServiceClient`; in PROD, it selects an ADLS Gen2 `DataLakeServiceClient` using `DefaultAzureCredential`. The raw batch helpers write and read objects from the `data` container. The application does not create that container automatically.
 
-The production client path is present in code, but an Azure-hosted deployment, identity configuration, and end-to-end ADLS validation are outside the verified scope of this project.
+The production client path is present in code, but an Azure-hosted deployment, identity configuration, and end-to-end ADLS validation are outside the verified scope of this project. The Dockerfiles select separate `pipeline` and `web` dependency groups; the web runtime does not import the Polars, Patito, or Azure SDK pipeline dependencies.

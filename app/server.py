@@ -3,7 +3,6 @@ import os
 import sys
 
 from dotenv import load_dotenv
-from psycopg import Error as PsycopgError
 
 # Ensure project root is in sys.path and environment is loaded
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -36,9 +35,7 @@ from app.backend.governance import (
     set_checkpoint_override,
 )
 from app.backend.runtime_config import configure_web_app
-from src.database.analytics import sync_table_indexes
 from src.database.auth import init_database_engine
-from src.igdb.models import BaseIGDBSchema
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 
@@ -61,21 +58,6 @@ configure_web_app(app, os.environ)
 
 # Connection pool to PostgreSQL
 db_pool = init_database_engine()
-
-# Sync indexes declared in _index_at for every model at startup.
-# This is idempotent (CREATE INDEX IF NOT EXISTS / DROP obsolete ones).
-# Runs here — not in the pipeline — so the dashboard stays fast even
-# if the indexes were dropped or the model was updated since last run.
-logger = logging.getLogger(__name__)
-if db_pool is None:
-    logger.warning("[startup] Index sync skipped because the database pool is unavailable")
-else:
-    try:
-        for _model in BaseIGDBSchema.__subclasses__():
-            if getattr(_model, "_index_at", ()):
-                sync_table_indexes(db_pool=db_pool, model=_model)  # pyrefly: ignore
-    except PsycopgError:
-        logger.exception("[startup] Index sync failed (non-fatal)")
 
 
 @app.route("/")

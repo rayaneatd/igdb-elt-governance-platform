@@ -32,7 +32,8 @@ test_prerequisites() {
     if command -v uv &>/dev/null; then
         echo "  • uv: $(uv --version)"
     else
-        write_warn "uv not found in PATH. Consider installing: https://docs.astral.sh/uv/"
+        write_fail "uv is required to resolve the project's locked dependency groups. Install it: https://docs.astral.sh/uv/"
+        exit 1
     fi
 
     if command -v docker &>/dev/null; then
@@ -78,13 +79,8 @@ stop_containers() {
 
 sync_dependencies() {
     write_step "Syncing dependencies..."
-    if command -v uv &>/dev/null; then
-        uv sync
-        write_success "Dependencies synchronized via uv."
-    else
-        pip install -e .
-        write_success "Dependencies installed via pip."
-    fi
+    uv sync
+    write_success "Dependencies synchronized via uv."
 }
 
 get_python_cmd() {

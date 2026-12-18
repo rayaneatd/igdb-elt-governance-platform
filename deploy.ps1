@@ -73,8 +73,8 @@ function Test-Prerequisites {
     # 2. Check uv
     $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
     if (-not $uvCmd) {
-        Write-Warn "uv n'a pas été trouvé dans le PATH. Installation recommandée: https://docs.astral.sh/uv/"
-        Write-Host "  Tentative d'utilisation de Python direct..." -ForegroundColor Gray
+        Write-Fail "uv est requis pour installer les groupes de dépendances verrouillés. Installation: https://docs.astral.sh/uv/"
+        exit 1
     } else {
         $uvVer = uv --version
         Write-Host "  • uv détecté : $uvVer" -ForegroundColor Gray
@@ -130,14 +130,11 @@ function Stop-Containers {
 
 function Sync-Dependencies {
     Write-Step "Synchronisation des dépendances avec uv..."
-    $uvCmd = Get-Command uv -ErrorAction SilentlyContinue
-    if ($uvCmd) {
-        uv sync
-        Write-Success "Dépendances synchronisées avec succès."
-    } else {
-        pip install -e .
-        Write-Success "Dépendances installées via pip."
+    uv sync
+    if ($LASTEXITCODE -ne 0) {
+        exit $LASTEXITCODE
     }
+    Write-Success "Dépendances synchronisées avec succès."
 }
 
 function Apply-DatabaseMigrations {

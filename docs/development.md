@@ -85,6 +85,26 @@ Do not point these integration tests at production. They are guarded in code to 
 
 GitHub Actions runs Ruff, the public suite, and the opt-in PostgreSQL recovery tests on pushes and pull requests, using PostgreSQL 18.7 and the locked dependencies from `uv.lock`.
 
+## Build and publish container images
+
+Two Dockerfiles provide distinct runtime environments:
+
+- `Dockerfile.pipeline` installs the `pipeline` dependency group and runs `python main.py` as a non-root user.
+- `Dockerfile.web` installs the `web` dependency group and runs Gunicorn on port 8000 as a non-root user.
+
+The `common` dependency group contains the database, environment, and alerting dependencies shared by both processes. Local `uv sync` installs the default groups for development; each Dockerfile selects only its runtime group from the lockfile. The web dependency boundary is covered by `tests/public/test_container_dependency_boundary.py`.
+
+Build from the repository root:
+
+```powershell
+docker build -f Dockerfile.pipeline -t azure-market-insights-elt-pipeline .
+docker build -f Dockerfile.web -t azure-market-insights-elt-web .
+```
+
+The `.dockerignore` excludes local environments, tests, documentation, caches, and `.env` files from the build context. Never pass production secrets as build arguments or copy them into an image; configure them at runtime through the hosting platform.
+
+`.github/workflows/containers.yml` builds both images on pull requests without pushing. Pushes to `main`, version tags (`v*`), and manual workflow runs publish the pipeline and web images to GHCR using `GITHUB_TOKEN`. The workflow uses separate GitHub Actions build caches for the two images and emits branch/tag, commit-SHA, and default-branch `latest` tags. GHCR package visibility and Container Apps deployment are separate configuration steps and are not performed by this workflow.
+
 ## Adding or changing an IGDB entity
 
 1. Add a `BaseIGDBSchema` subclass under `src/igdb/models/`, declaring its IGDB endpoint, fields, and any model metadata such as `_full_load`, `_conserve_history`, and `_index_at`.
